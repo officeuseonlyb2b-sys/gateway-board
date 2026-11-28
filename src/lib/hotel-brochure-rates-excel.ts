@@ -4,6 +4,8 @@ export const BROCHURE_RATE_EXCEL_FIELDS = [
   ["validity_from", "Brochure Validity From"],
   ["validity_to", "Brochure Validity To"],
   ["rate_basis", "Brochure Rate Basis (Per Night / Full Programme)"],
+  ["season_category", "Brochure Season / Rate Category"],
+  ["custom_season_name", "Brochure Custom Season Name"],
   ["single", "Brochure SGL"],
   ["single_unit", "Brochure SGL Unit"],
   ["double", "Brochure DBL"],
@@ -68,6 +70,8 @@ export function brochureRateValuesForHotel(
       validity_from: rate?.validity_from || "",
       validity_to: rate?.validity_to || "",
       rate_basis: rate?.rate_basis === "per_night" ? "Per Night" : rate?.rate_basis === "full_programme" ? "Full Programme" : "",
+      season_category: rate?.season_category ? seasonCategoryLabel(rate.season_category) : "",
+      custom_season_name: rate?.custom_season_name || "",
       single: rate?.single ?? "",
       single_unit: rate ? unitLabel(rate.pricing_basis.single) : "",
       double: rate?.double ?? "",
@@ -92,6 +96,25 @@ function unitLabel(value: string): string {
     case "per_child": return "Per Child";
     default: return "Unverified";
   }
+}
+
+function seasonCategoryLabel(value: NonNullable<BrochureHotelRate["season_category"]>): string {
+  switch (value) {
+    case "summer": return "Summer";
+    case "winter": return "Winter";
+    case "wildlife": return "Wildlife";
+    case "custom": return "Custom";
+  }
+}
+
+function parseSeasonCategory(value: unknown): BrochureHotelRate["season_category"] | "__invalid__" | undefined {
+  const normalized = clean(value).toLowerCase().replace(/[\s_-]+/g, " ");
+  if (!normalized) return undefined;
+  if (["summer", "summer season"].includes(normalized)) return "summer";
+  if (["winter", "winter season"].includes(normalized)) return "winter";
+  if (["wildlife", "wildlife season"].includes(normalized)) return "wildlife";
+  if (["custom", "other", "other custom"].includes(normalized)) return "custom";
+  return "__invalid__";
 }
 
 function parseUnit(value: unknown, field: "single" | "double" | "triple" | "extra_bed" | "child"): string | undefined {
@@ -139,7 +162,7 @@ export function parseBrochureRateExcelRows(
       if (!match) continue;
       const period = Number(match[1]);
       const hasRateInput = BROCHURE_RATE_EXCEL_FIELDS
-        .filter(([field]) => field !== "validity_from" && field !== "validity_to")
+        .filter(([field]) => !["validity_from", "validity_to", "season_category", "custom_season_name"].includes(field))
         .some(([, label]) => clean(readHeader(row, period, label)) !== "");
       if (!hasRateInput) continue;
       const fromRaw = readHeader(row, period, "Brochure Validity From");
@@ -161,6 +184,20 @@ export function parseBrochureRateExcelRows(
         else {
           errors.push({ row: rowIndex + 2, reason: `Brochure Period ${period} has unsupported Rate Basis “${basis}”.` });
           invalid = true;
+        }
+      }
+      const seasonCategory = parseSeasonCategory(readHeader(row, period, "Brochure Season / Rate Category"));
+      if (seasonCategory === "__invalid__") {
+        errors.push({ row: rowIndex + 2, reason: `Brochure Period ${period} has an unsupported Season / Rate Category.` });
+        invalid = true;
+      } else if (seasonCategory) {
+        values.season_category = seasonCategory;
+        const customSeasonName = clean(readHeader(row, period, "Brochure Custom Season Name"));
+        if (seasonCategory === "custom" && !customSeasonName) {
+          errors.push({ row: rowIndex + 2, reason: `Brochure Period ${period} needs a Custom Season Name when its category is Custom.` });
+          invalid = true;
+        } else if (customSeasonName) {
+          values.custom_season_name = customSeasonName;
         }
       }
       const amountFields = [
@@ -187,7 +224,7 @@ export function parseBrochureRateExcelRows(
       }
       if (invalid) continue;
       for (const [label, key] of labels) {
-        if (["Brochure Validity From", "Brochure Validity To", "Brochure Rate Basis (Per Night / Full Programme)"].includes(label)) continue;
+        if (["Brochure Validity From", "Brochure Validity To", "Brochure Rate Basis (Per Night / Full Programme)", "Brochure Season / Rate Category", "Brochure Custom Season Name"].includes(label)) continue;
         if (key in values) continue;
         const rawValue = readHeader(row, period, label);
         if (rawValue !== undefined && clean(rawValue) !== "") values[key] = clean(rawValue);
@@ -256,6 +293,12 @@ export function mergeBrochureExcelPeriod(
     validity_from: period.validityFrom,
     validity_to: period.validityTo,
     rate_basis: values.rate_basis === "per_night" || values.rate_basis === "full_programme" ? values.rate_basis : existing?.rate_basis ?? "per_night",
+    season_category: values.season_category === "summer" || values.season_category === "winter" || values.season_category === "wildlife" || values.season_category === "custom"
+      ? values.season_category
+      : existing?.season_category,
+    custom_season_name: typeof values.custom_season_name === "string"
+      ? values.custom_season_name.trim() || undefined
+      : existing?.custom_season_name,
     single: amount("single"), double: amount("double"), triple: amount("triple"), extra_bed: amount("extra_bed"), child: amount("child"),
     pricing_basis: { single: unit("single"), double: unit("double"), triple: unit("triple"), extra_bed: unit("extra_bed"), child: unit("child") },
   };

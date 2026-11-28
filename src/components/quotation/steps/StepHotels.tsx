@@ -85,7 +85,7 @@ import {
   brochureAccommodationRoomSummaryRows,
   brochureOccupancyCommercialTotals,
 } from "@/lib/wizard/brochure-accommodation";
-import { brochurePriceBasisLabel } from "@/lib/brochure-hotel-rates";
+import { brochurePriceBasisLabel, brochureSeasonLabel } from "@/lib/brochure-hotel-rates";
 import { brochureRateResolutionMessage, brochureReferenceRatesForHotel } from "@/lib/wizard/brochure-rate-resolution";
 import { QuickAddHotelDialog } from "@/components/QuickAddHotelDialog";
 import { useAuth } from "@/lib/auth-mock";
@@ -550,8 +550,8 @@ export function Step15({ draft, set }: StepProps) {
                                 ? draft.has_dates === false && previewedBrochureScenario
                                   ? `Brochure Rate · Per Night · ${previewedBrochureScenario.validity_from} – ${previewedBrochureScenario.validity_to}`
                                   : referenceRate
-                                    ? `Saved Brochure Rate · Valid ${fmtDateShort(referenceRate.validity_from)} – ${fmtDateShort(referenceRate.validity_to)} · pricing coverage pending`
-                                    : "Hotel-level estimate · Brochure Rate · Per Night"
+                                    ? `Saved Brochure Rate · ${brochureSeasonLabel(referenceRate)} · Valid ${fmtDateShort(referenceRate.validity_from)} – ${fmtDateShort(referenceRate.validity_to)} · pricing coverage pending`
+                                    : `Hotel-level estimate · ${brochureSeasonLabel(displayedRate)} · Brochure Rate · Per Night`
                                 : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                   ? "Rates vary by departure period — see dated scenarios"
                                 : isNight && !selection?.no_hotel

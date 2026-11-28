@@ -23,6 +23,7 @@
     "test:itinerary-indexeddb-migration": "node scripts/test-itinerary-indexeddb-migration.mjs",
     "test:brochure-routings": "node scripts/test-brochure-routing-registry.mjs",
     "test:brochure-rate-excel": "node scripts/test-brochure-rate-excel.mjs",
+    "test:brochure-season-rates": "node scripts/test-brochure-season-rates.mjs",
     "test:brochure-snapshot-storage": "node scripts/test-brochure-snapshot-storage.mjs",
     "test:brochure-hotel-selection": "node scripts/test-brochure-hotel-selection.mjs",
     "test:portal-publication": "tsx scripts/test-portal-publication-contract.ts",

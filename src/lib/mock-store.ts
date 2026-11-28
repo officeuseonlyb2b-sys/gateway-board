@@ -758,6 +758,9 @@ export interface BrochureHotelRate {
   id: string;
   hotel_id: string;
   rate_basis: "per_night" | "full_programme";
+  /** Legacy records may be unset; they require confirmation before automatic costing. */
+  season_category?: "summer" | "winter" | "wildlife" | "custom";
+  custom_season_name?: string;
   pricing_basis: BrochureHotelRatePricingBasis;
   validity_from: string;
   validity_to: string;
