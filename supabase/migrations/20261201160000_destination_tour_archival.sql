@@ -31,6 +31,54 @@ CREATE POLICY destination_tour_archive_audit_read
   ON public.destination_tour_archive_audit FOR SELECT TO authenticated
   USING (public.is_linked_super_admin());
 
+-- Keep archived Tours read-only, and prevent direct client archive toggles.
+CREATE OR REPLACE FUNCTION public.destination_tour_archive_write_guard()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $
+DECLARE owner_role name;
+BEGIN
+  IF TG_OP='DELETE' THEN
+    IF OLD.archived_at IS NOT NULL THEN
+      RAISE EXCEPTION 'Archived Tours must be restored before any deletion';
+    END IF;
+    RETURN OLD;
+  END IF;
+
+  IF OLD.archived_at IS NOT NULL AND (
+    NEW.id IS DISTINCT FROM OLD.id
+    OR NEW.city_id IS DISTINCT FROM OLD.city_id
+    OR NEW.tour_code IS DISTINCT FROM OLD.tour_code
+    OR NEW.title IS DISTINCT FROM OLD.title
+    OR NEW.description IS DISTINCT FROM OLD.description
+    OR NEW.created_at IS DISTINCT FROM OLD.created_at
+  ) THEN
+    RAISE EXCEPTION 'Archived Tours are read-only; restore before editing';
+  END IF;
+
+  IF OLD.archived_at IS NOT NULL
+     AND NEW.archived_at IS NOT DISTINCT FROM OLD.archived_at
+     AND NEW.updated_at IS DISTINCT FROM OLD.updated_at THEN
+    RAISE EXCEPTION 'Archived Tours are read-only; restore before editing';
+  END IF;
+
+  IF OLD.archived_at IS DISTINCT FROM NEW.archived_at
+    OR OLD.archived_by IS DISTINCT FROM NEW.archived_by
+    OR OLD.archived_reason IS DISTINCT FROM NEW.archived_reason THEN
+    SELECT pg_get_userbyid(c.relowner) INTO owner_role
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname='app_master_state';
+    IF current_user IS DISTINCT FROM owner_role THEN
+      RAISE EXCEPTION 'Tour archive changes require the authenticated archive RPC'
+        USING ERRCODE='42501';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $;
+DROP TRIGGER IF EXISTS destination_tour_archive_write_guard ON public.destination_tours;
+CREATE TRIGGER destination_tour_archive_write_guard
+  BEFORE UPDATE OR DELETE ON public.destination_tours
+  FOR EACH ROW EXECUTE FUNCTION public.destination_tour_archive_write_guard();
+REVOKE ALL ON FUNCTION public.destination_tour_archive_write_guard() FROM PUBLIC,anon,authenticated;
+
 CREATE OR REPLACE FUNCTION public.set_destination_tours_archived(
   p_ids text[],
   p_scope_destination_id text,
