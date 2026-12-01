@@ -107,14 +107,12 @@ function DestinationsPage() {
       toast.error((e as Error).message);
     }
   }
-  async function deleteTour(t: DestinationTour) {
-    if (!confirm(`Delete "${tourMasterLabel(t)}"?\n\nThis will remove it from Entrances and Guide.`)) return;
-    try {
-      await destinationsRemote.deleteTour(t.id);
-      toast.success("Tour deleted.");
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
+  function deleteTour(t: DestinationTour) {
+    // Route the row trash action through the same authenticated, audited
+    // dependency-checked RPC as Delete Selected. Never issue a direct REST DELETE.
+    selection.clear();
+    selection.toggle(t.id);
+    setBulkDeleteOpen(true);
   }
 
   function openBulkEditor() {
