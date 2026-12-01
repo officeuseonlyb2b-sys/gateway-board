@@ -15,14 +15,54 @@ let started = false;
 let allowSeed = true;
 let channel: ReturnType<typeof supabase.channel> | null = null;
 let pulling: Promise<void> | null = null;
+// A pre-archive LIVE database does not yet have archived_* columns. Recheck
+// the full schema on every fresh browser session, never assume a legacy
+// schema when the new archive feature has explicitly been enabled.
+let legacyArchiveColumnsAbsent = false;
 
 async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] } | null> {
-  const [{ data: cities, error: e1 }, { data: tours, error: e2 }] = await Promise.all([
+  const [cityResult, tourResult] = await Promise.all([
     supabase.from("destination_cities").select("id,name"),
-    supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at,archived_at,archived_by,archived_reason"),
+    legacyArchiveColumnsAbsent && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true"
+      ? supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at")
+      : supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at,archived_at,archived_by,archived_reason"),
   ]);
-  if (e1 || e2) {
-    const error = e1 ?? e2;
+
+  let tourError = tourResult.error;
+  let tours: RemoteTour[] = (tourResult.data ?? []).map((tour) => ({
+    ...tour,
+    archived_at: "archived_at" in tour ? (tour.archived_at as string | null) : null,
+    archived_by: "archived_by" in tour ? (tour.archived_by as string | null) : null,
+    archived_reason: "archived_reason" in tour ? (tour.archived_reason as string | null) : null,
+  }));
+
+  // Read-only legacy compatibility: never mask a missing migration for a
+  // build that is explicitly configured to archive Tours.
+  if (
+    tourError &&
+    import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true" &&
+    (tourError.code === "42703" || /column\\s+destination_tours\\.archived_(?:at|by|reason)\\s+does not exist/i.test(tourError.message))
+  ) {
+    const legacy = await supabase
+      .from("destination_tours")
+      .select("id,city_id,tour_code,title,description,updated_at");
+    if (!legacy.error) {
+      legacyArchiveColumnsAbsent = true;
+      console.warn("[destinations] archive columns not installed; using read-only legacy Tour schema. Archive operations remain disabled.");
+      tours = (legacy.data ?? []).map((tour) => ({
+        ...tour,
+        archived_at: null,
+        archived_by: null,
+        archived_reason: null,
+      }));
+      tourError = null;
+    } else {
+      tourError = legacy.error;
+    }
+  }
+
+  if (cityResult.error || tourError) {
+    const error = cityResult.error ?? tourError;
     reportMasterSyncIssue(
       `${error?.code ?? ""} ${error?.message ?? ""}`.toLowerCase().includes("row-level security") ||
         error?.code === "42501"
@@ -33,7 +73,7 @@ async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] }
     );
     return null;
   }
-  return { cities: cities ?? [], tours: tours ?? [] };
+  return { cities: cityResult.data ?? [], tours };
 }
 
 /** First run only: push existing local master data up so nothing is lost. */
