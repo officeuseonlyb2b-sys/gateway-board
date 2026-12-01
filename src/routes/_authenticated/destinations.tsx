@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/table";
 import { notify } from "@/lib/notify";
 import { destinationsRemote } from "@/lib/destinations-remote";
-import { bulkDeleteCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
+import { bulkDeleteCostingMasterRows, setDestinationToursArchived, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
 import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 import { useAccessProfile } from "@/lib/crm/access";
 import { matchesTourSearch, normalizeTourCode, tourCodeOf, tourMasterLabel } from "@/lib/tour-master";
@@ -54,6 +54,7 @@ function DestinationsPage() {
   );
   const [selectedId, setSelectedId] = useState<string>("");
   const [tourSearch, setTourSearch] = useState("");
+  const [showArchivedTours, setShowArchivedTours] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
@@ -64,10 +65,10 @@ function DestinationsPage() {
   const tours = useMemo(
     () =>
       data.destination_tours
-        .filter((t) => t.city_id === selectedId)
+        .filter((t) => t.city_id === selectedId && (!!t.archived_at === showArchivedTours))
         .filter((t) => matchesTourSearch(t, tourSearch))
         .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b))),
-    [data.destination_tours, selectedId, tourSearch],
+    [data.destination_tours, selectedId, tourSearch, showArchivedTours],
   );
 
   const [cityOpen, setCityOpen] = useState(false);
@@ -87,7 +88,15 @@ function DestinationsPage() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
   const selectedTours = tours.filter((tour) => selection.selected.has(tour.id));
-  const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId);
+  const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !tour.archived_at);
+  const archivedCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !!tour.archived_at);
+  const archiveEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE === "true" && isVerifiedBulkMutationTarget() && masterSync.status === "ready";
+  const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
+  const [archiveTargets, setArchiveTargets] = useState<DestinationTour[]>([]);
+  const [archiveRestore, setArchiveRestore] = useState(false);
+  const [archiveReason, setArchiveReason] = useState("");
+  const [archiveConfirmation, setArchiveConfirmation] = useState("");
+  const [archiveBusy, setArchiveBusy] = useState(false);
   const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
   const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
@@ -95,7 +104,7 @@ function DestinationsPage() {
   const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ? "VITE_ENABLE_DESTINATION_BULK_DELETE is not enabled in this build." : "A selected tour is missing its current database timestamp; refresh and retry.";
 
   const tourCount = (cityId: string) =>
-    data.destination_tours.filter((t) => t.city_id === cityId).length;
+    data.destination_tours.filter((t) => t.city_id === cityId && !t.archived_at).length;
 
   async function deleteCity(c: DestinationCity) {
     if (!confirm(`Delete "${c.name}"?\n\nThis will remove the city from Entrances and Guide.`))
@@ -166,6 +175,48 @@ function DestinationsPage() {
       toast.error((error as Error).message);
     } finally {
       setBulkSaving(false);
+    }
+  }
+
+  function openArchiveDialog(targets: DestinationTour[], restore: boolean) {
+    if (!archiveEnabled || !targets.length) return;
+    if (targets.length > 200) {
+      toast.error("Select no more than 200 tours per archive operation.");
+      return;
+    }
+    setArchiveTargets(targets);
+    setArchiveRestore(restore);
+    setArchiveReason("");
+    setArchiveConfirmation("");
+    setArchiveDialogOpen(true);
+  }
+
+  async function submitArchive() {
+    const confirmation = archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS";
+    if (archiveConfirmation !== confirmation) {
+      toast.error("Type the exact confirmation to continue.");
+      return;
+    }
+    if (!archiveRestore && !archiveReason.trim()) {
+      toast.error("An archive reason is required.");
+      return;
+    }
+    setArchiveBusy(true);
+    try {
+      const result = await setDestinationToursArchived({
+        tourIds: archiveTargets.map((tour) => tour.id),
+        scopeDestinationId: selectedId,
+        expectedUpdatedAt: Object.fromEntries(archiveTargets.map((tour) => [tour.id, tour.updated_at ?? ""])),
+        reason: archiveRestore ? "" : archiveReason.trim(),
+        restore: archiveRestore,
+      });
+      toast.success(`${result.updatedCount} Tours ${archiveRestore ? "restored" : "archived"}. Audit #${result.auditId}`);
+      setArchiveDialogOpen(false);
+      selection.clear();
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setArchiveBusy(false);
     }
   }
 
@@ -278,15 +329,18 @@ function DestinationsPage() {
               <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b">
                 <div>
                   <div className="font-semibold">Tours in {selectedCity.name}</div>
-                  <div className="text-xs text-muted-foreground">{tours.length} tour(s)</div>
+                  <div className="text-xs text-muted-foreground">{allCityTours.length} active · {archivedCityTours.length} archived</div>
                 </div>
+                <Button size="sm" variant={showArchivedTours ? "default" : "outline"} onClick={() => { setShowArchivedTours(!showArchivedTours); selection.clear(); }}>
+                  {showArchivedTours ? "Show Active Tours" : `Archived Tours (${archivedCityTours.length})`}
+                </Button>
                 <Input
                   value={tourSearch}
                   onChange={(event) => setTourSearch(event.target.value)}
                   placeholder="Search Tour Code or Title…"
                   className="h-9 w-56"
                 />
-                {!readOnly && (
+                {!readOnly && !showArchivedTours && (
                   <Button
                     size="sm"
                     onClick={() => {
@@ -297,18 +351,23 @@ function DestinationsPage() {
                     <Plus className="h-4 w-4 mr-1.5" /> Add Tour
                   </Button>
                 )}
-                {!readOnly && (
+                {!readOnly && !showArchivedTours && (
                   <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={allCityTours.length === 0}>
                     Delete All Tours in {selectedCity.name}
+                  </Button>
+                )}
+                {archiveEnabled && !showArchivedTours && (
+                  <Button size="sm" variant="outline" disabled={!allCityTours.length || allCityTours.length > 200} onClick={() => openArchiveDialog(allCityTours, false)}>
+                    Archive All Active Tours
                   </Button>
                 )}
               </div>
               {tours.length === 0 ? (
                 <div className="p-12 text-center">
                   <div className="text-sm text-muted-foreground mb-3">
-                    No tours for this city yet.
+                    {showArchivedTours ? "No archived tours in this destination." : "No active tours for this city yet."}
                   </div>
-                  {!readOnly && (
+                  {!readOnly && !showArchivedTours && (
                     <Button
                       variant="outline"
                       size="sm"
@@ -322,11 +381,15 @@ function DestinationsPage() {
                   )}
                 </div>
               ) : (
-                <><div className="px-5 pt-3"><BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={openBulkEditor} onDelete={() => setBulkDeleteOpen(true)} editDisabled={readOnly} editDisabledReason="Your role cannot edit destination masters" /></div>
+                <>
+                {!showArchivedTours && <div className="px-5 pt-3">
+                  <BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={openBulkEditor} onDelete={() => setBulkDeleteOpen(true)} editDisabled={readOnly} editDisabledReason="Your role cannot edit destination masters" />
+                  {archiveEnabled && selectedTours.length > 0 && <Button className="mt-2" size="sm" variant="outline" onClick={() => openArchiveDialog(selectedTours, false)}>Archive Selected ({selectedTours.length})</Button>}
+                </div>}
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-10"><Checkbox aria-label="Select all visible tours" checked={selection.all} onCheckedChange={selection.toggleAll} /></TableHead>
+                      <TableHead className="w-10">{!showArchivedTours && <Checkbox aria-label="Select all visible tours" checked={selection.all} onCheckedChange={selection.toggleAll} />}</TableHead>
                       <TableHead>Tour Code</TableHead>
                       <TableHead>Tour Title</TableHead>
                       <TableHead>Description</TableHead>
@@ -336,14 +399,16 @@ function DestinationsPage() {
                   <TableBody>
                     {tours.map((t) => (
                       <TableRow key={t.id}>
-                        <TableCell><Checkbox aria-label={`Select ${t.title}`} checked={selection.selected.has(t.id)} onCheckedChange={() => selection.toggle(t.id)} /></TableCell>
+                        <TableCell>{!showArchivedTours && <Checkbox aria-label={`Select ${t.title}`} checked={selection.selected.has(t.id)} onCheckedChange={() => selection.toggle(t.id)} />}</TableCell>
                         <TableCell className="font-mono text-xs font-semibold">{tourCodeOf(t)}</TableCell>
                         <TableCell className="font-medium">{t.title}</TableCell>
                         <TableCell className="text-muted-foreground text-xs max-w-xl">
                           {t.description || "—"}
                         </TableCell>
                         <TableCell className="text-right">
-                          {!readOnly && (
+                          {showArchivedTours ? (
+                            <Button size="sm" variant="outline" disabled={!archiveEnabled} onClick={() => openArchiveDialog([t], true)}>Restore</Button>
+                          ) : !readOnly && (
                             <>
                               <Button
                                 variant="ghost"
@@ -532,6 +597,32 @@ function DestinationsPage() {
                 </Button>
               </>
             )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={archiveDialogOpen} onOpenChange={(open) => { if (!archiveBusy) setArchiveDialogOpen(open); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{archiveRestore ? "Restore" : "Archive"} {archiveTargets.length} Tour(s)</DialogTitle>
+            <DialogDescription>
+              {archiveRestore
+                ? "Restore these Tours to the active catalogue. Historical Tour Codes and linked records are preserved."
+                : "Archived Tours disappear from active Destinations, Entrance Fees and Guides. IDs, quotation references, fee and guide records remain stored. No deletion occurs."}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="text-sm max-h-32 overflow-auto border rounded p-2">
+              {archiveTargets.map((tour) => <div key={tour.id}>{tourCodeOf(tour)} — {tour.title}</div>)}
+            </div>
+            {!archiveRestore && <div className="space-y-1"><Label>Archive reason (required)</Label><Textarea value={archiveReason} maxLength={500} onChange={(event) => setArchiveReason(event.target.value)} placeholder="Reason for archival" /></div>}
+            <div className="space-y-1"><Label>Type {archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS"} to confirm</Label><Input value={archiveConfirmation} onChange={(event) => setArchiveConfirmation(event.target.value)} /></div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setArchiveDialogOpen(false)} disabled={archiveBusy}>Cancel</Button>
+            <Button onClick={submitArchive} disabled={archiveBusy || archiveTargets.length===0 || archiveTargets.some((tour)=>!tour.updated_at) || archiveConfirmation !== (archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS") || (!archiveRestore && !archiveReason.trim())}>
+              {archiveBusy ? "Saving…" : archiveRestore ? "Confirm Restore" : "Confirm Archive"}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
