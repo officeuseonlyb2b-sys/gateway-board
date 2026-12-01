@@ -36,6 +36,13 @@ CREATE OR REPLACE FUNCTION public.destination_tour_archive_write_guard()
 RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $
 DECLARE owner_role name;
 BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.archived_at IS NOT NULL OR NEW.archived_by IS NOT NULL OR NEW.archived_reason IS NOT NULL THEN
+      RAISE EXCEPTION 'New Tours cannot be created in archived state';
+    END IF;
+    RETURN NEW;
+  END IF;
+
   IF TG_OP='DELETE' THEN
     IF OLD.archived_at IS NOT NULL THEN
       RAISE EXCEPTION 'Archived Tours must be restored before any deletion';
@@ -75,7 +82,7 @@ BEGIN
 END $;
 DROP TRIGGER IF EXISTS destination_tour_archive_write_guard ON public.destination_tours;
 CREATE TRIGGER destination_tour_archive_write_guard
-  BEFORE UPDATE OR DELETE ON public.destination_tours
+  BEFORE INSERT OR UPDATE OR DELETE ON public.destination_tours
   FOR EACH ROW EXECUTE FUNCTION public.destination_tour_archive_write_guard();
 REVOKE ALL ON FUNCTION public.destination_tour_archive_write_guard() FROM PUBLIC,anon,authenticated;
 
