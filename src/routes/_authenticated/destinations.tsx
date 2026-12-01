@@ -29,7 +29,7 @@ import {
 import { notify } from "@/lib/notify";
 import { destinationsRemote } from "@/lib/destinations-remote";
 import { bulkDeleteCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
-import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
+import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 import { useAccessProfile } from "@/lib/crm/access";
 import { matchesTourSearch, normalizeTourCode, tourCodeOf, tourMasterLabel } from "@/lib/tour-master";
 import { MasterExcelDialog } from "@/components/MasterExcelDialog";
@@ -92,7 +92,7 @@ function DestinationsPage() {
   const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
   const bulkDeleteEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
-  const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? "Build configuration is not pinned to the approved production target." : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ? "VITE_ENABLE_DESTINATION_BULK_DELETE is not enabled in this build." : "A selected tour is missing its current database timestamp; refresh and retry.";
+  const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ? "VITE_ENABLE_DESTINATION_BULK_DELETE is not enabled in this build." : "A selected tour is missing its current database timestamp; refresh and retry.";
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId).length;
