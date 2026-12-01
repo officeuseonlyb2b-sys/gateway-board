@@ -33,7 +33,7 @@ CREATE POLICY destination_tour_archive_audit_read
 
 -- Keep archived Tours read-only, and prevent direct client archive toggles.
 CREATE OR REPLACE FUNCTION public.destination_tour_archive_write_guard()
-RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public AS $archive_guard$
 DECLARE owner_role name;
 BEGIN
   IF TG_OP='INSERT' THEN
@@ -79,7 +79,7 @@ BEGIN
     END IF;
   END IF;
   RETURN NEW;
-END $;
+END $archive_guard$;
 DROP TRIGGER IF EXISTS destination_tour_archive_write_guard ON public.destination_tours;
 CREATE TRIGGER destination_tour_archive_write_guard
   BEFORE INSERT OR UPDATE OR DELETE ON public.destination_tours
