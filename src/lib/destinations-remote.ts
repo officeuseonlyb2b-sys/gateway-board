@@ -9,7 +9,7 @@ import { normalizeTourCode, tourCodeOf } from "@/lib/tour-master";
 import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 type RemoteCity = { id: string; name: string };
-type RemoteTour = { id: string; city_id: string; tour_code: string; title: string; description: string | null; updated_at: string };
+type RemoteTour = { id: string; city_id: string; tour_code: string; title: string; description: string | null; updated_at: string; archived_at: string | null; archived_by: string | null; archived_reason: string | null };
 
 let started = false;
 let allowSeed = true;
@@ -19,7 +19,7 @@ let pulling: Promise<void> | null = null;
 async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] } | null> {
   const [{ data: cities, error: e1 }, { data: tours, error: e2 }] = await Promise.all([
     supabase.from("destination_cities").select("id,name"),
-    supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at"),
+    supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at,archived_at,archived_by,archived_reason"),
   ]);
   if (e1 || e2) {
     const error = e1 ?? e2;
@@ -115,11 +115,14 @@ export function pullDestinations(): Promise<void> {
           description: rt.description ?? undefined,
           forcedId: rt.id,
           updated_at: rt.updated_at,
+          archived_at: rt.archived_at,
+          archived_by: rt.archived_by,
+          archived_reason: rt.archived_reason,
         });
-      } else if (lt.title !== rt.title || lt.tour_code !== rt.tour_code || (lt.description ?? "") !== (rt.description ?? "") || lt.updated_at !== rt.updated_at) {
+      } else if (lt.title !== rt.title || lt.tour_code !== rt.tour_code || (lt.description ?? "") !== (rt.description ?? "") || lt.updated_at !== rt.updated_at || (lt.archived_at ?? null) !== rt.archived_at || (lt.archived_by ?? null) !== rt.archived_by || (lt.archived_reason ?? null) !== rt.archived_reason) {
         // The remote database enforces immutability. This local cache update only
         // hydrates a legacy browser record after the one-time SQL backfill.
-        db.updateDestinationTour(rt.id, { tour_code: rt.tour_code, title: rt.title, description: rt.description ?? "", updated_at: rt.updated_at });
+        db.updateDestinationTour(rt.id, { tour_code: rt.tour_code, title: rt.title, description: rt.description ?? "", updated_at: rt.updated_at, archived_at: rt.archived_at, archived_by: rt.archived_by, archived_reason: rt.archived_reason });
       }
     }
     for (const lt of after.destination_tours) {
