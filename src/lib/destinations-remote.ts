@@ -41,7 +41,7 @@ async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] }
   if (
     tourError &&
     import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true" &&
-    (tourError.code === "42703" || /column\\s+destination_tours\\.archived_(?:at|by|reason)\\s+does not exist/i.test(tourError.message))
+    (tourError.code === "42703" && /archived_(?:at|by|reason)/i.test(tourError.message))
   ) {
     const legacy = await supabase
       .from("destination_tours")
