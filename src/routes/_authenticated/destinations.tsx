@@ -90,7 +90,6 @@ function DestinationsPage() {
   const selectedTours = tours.filter((tour) => selection.selected.has(tour.id));
   const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !tour.archived_at);
   const archivedCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !!tour.archived_at);
-  const archiveEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE === "true" && isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const [archiveDialogOpen, setArchiveDialogOpen] = useState(false);
   const [archiveTargets, setArchiveTargets] = useState<DestinationTour[]>([]);
   const [archiveRestore, setArchiveRestore] = useState(false);
@@ -98,6 +97,7 @@ function DestinationsPage() {
   const [archiveConfirmation, setArchiveConfirmation] = useState("");
   const [archiveBusy, setArchiveBusy] = useState(false);
   const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
+  const archiveEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE === "true" && isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
   const bulkDeleteEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
