@@ -319,6 +319,10 @@ export interface DestinationTour {
   created_at: string;
   /** Authoritative database concurrency token; absent only for unsynced local seeds. */
   updated_at?: string;
+  /** Archived Tours remain in the authoritative cache for historical references. */
+  archived_at?: string | null;
+  archived_by?: string | null;
+  archived_reason?: string | null;
 }
 
 export const GUIDE_LANGUAGES = [
@@ -3233,6 +3237,9 @@ export const db = {
       description?: string;
       forcedId?: string;
       updated_at?: string;
+      archived_at?: string | null;
+      archived_by?: string | null;
+      archived_reason?: string | null;
     },
   ): DestinationTour | null {
     const d = load();
@@ -3276,6 +3283,9 @@ export const db = {
           undefined,
         created_at: now(),
         ...(input.updated_at ? { updated_at: input.updated_at } : {}),
+        archived_at: input.archived_at ?? null,
+        archived_by: input.archived_by ?? null,
+        archived_reason: input.archived_reason ?? null,
       };
 
     d.destination_tours.push(
@@ -3331,6 +3341,9 @@ export const db = {
       title?: string;
       description?: string;
       updated_at?: string;
+      archived_at?: string | null;
+      archived_by?: string | null;
+      archived_reason?: string | null;
     },
   ) {
     const d = load();
@@ -3403,6 +3416,9 @@ export const db = {
     if (patch.updated_at !== undefined) {
       t.updated_at = patch.updated_at;
     }
+    if (patch.archived_at !== undefined) t.archived_at = patch.archived_at;
+    if (patch.archived_by !== undefined) t.archived_by = patch.archived_by;
+    if (patch.archived_reason !== undefined) t.archived_reason = patch.archived_reason;
 
     persist();
     emit();
