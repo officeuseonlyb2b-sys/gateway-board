@@ -25,7 +25,7 @@ import { MasterBulkEditDialog, type MasterBulkEditField } from "@/components/Mas
 import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
 import { useAccessProfile } from "@/lib/crm/access";
 import { bulkDeleteCostingMasterRows, bulkEditCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
-import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
+import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 export const Route = createFileRoute("/_authenticated/entrances")({
   head: () => ({ meta: [{ title: "Entrances — MP Tourism Hub" }] }),
@@ -83,7 +83,7 @@ function EntrancesPage() {
   const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_EDIT === "true" && bulkWriteEnvironmentReady;
   const bulkDeleteEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
-  const deleteDisabledReason = !access.canManageCostingMasters ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? "Build configuration is not pinned to the approved production target." : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : "VITE_ENABLE_COSTING_MASTER_BULK_DELETE is not enabled in this build.";
+  const deleteDisabledReason = !access.canManageCostingMasters ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : "VITE_ENABLE_COSTING_MASTER_BULK_DELETE is not enabled in this build.";
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId).length;
