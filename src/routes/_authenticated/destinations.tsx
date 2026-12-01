@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Plus, Pencil, Trash2, MapPin, Route as RouteIcon, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { db, useDB, type DestinationCity, type DestinationTour } from "@/lib/mock-store";
@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/table";
 import { notify } from "@/lib/notify";
 import { destinationsRemote } from "@/lib/destinations-remote";
-import { bulkDeleteCostingMasterRows, getMasterSyncState } from "@/lib/masters-remote";
+import { bulkDeleteCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
 import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 import { useAccessProfile } from "@/lib/crm/access";
 import { matchesTourSearch, normalizeTourCode, tourCodeOf, tourMasterLabel } from "@/lib/tour-master";
@@ -88,9 +88,11 @@ function DestinationsPage() {
   const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
   const selectedTours = tours.filter((tour) => selection.selected.has(tour.id));
   const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId);
-  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && getMasterSyncState().status === "ready";
+  const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
+  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
   const bulkDeleteEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
+  const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? "Build configuration is not pinned to the approved production target." : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ? "VITE_ENABLE_DESTINATION_BULK_DELETE is not enabled in this build." : "A selected tour is missing its current database timestamp; refresh and retry.";
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId).length;
@@ -548,7 +550,7 @@ function DestinationsPage() {
         ]}
         confirmationText={`DELETE TOURS (${selectedTours.length})`}
         deleteEnabled={bulkDeleteEnabled && selectedTours.length > 0 && selectedTours.every((tour) => !!tour.updated_at)}
-        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_DESTINATION_BULK_DELETE only after migrations and a pre-activation backup are verified."}
+        deleteDisabledReason={deleteDisabledReason}
         onConfirm={async () => {
           const result = await bulkDeleteCostingMasterRows({
             collection: "destination_tours",
@@ -574,7 +576,7 @@ function DestinationsPage() {
         isDeleteAll
         confirmationText={`DELETE ALL TOURS — ${selectedCity?.name ?? ""}`}
         deleteEnabled={bulkDeleteEnabled && allCityTours.length > 0 && allCityTours.every((tour) => !!tour.updated_at)}
-        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete All requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_DESTINATION_BULK_DELETE only after the scoped delete has been verified."}
+        deleteDisabledReason={deleteDisabledReason}
         onConfirm={async () => {
           const confirmation = `DELETE ALL TOURS — ${selectedCity?.name ?? ""}`;
           const result = await bulkDeleteCostingMasterRows({
