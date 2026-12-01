@@ -340,6 +340,9 @@ export type Database = {
       };
       destination_tours: {
         Row: {
+          archived_at: string | null;
+          archived_by: string | null;
+          archived_reason: string | null;
           city_id: string;
           created_at: string;
           description: string | null;
@@ -349,6 +352,9 @@ export type Database = {
           updated_at: string;
         };
         Insert: {
+          archived_at?: string | null;
+          archived_by?: string | null;
+          archived_reason?: string | null;
           city_id: string;
           created_at?: string;
           description?: string | null;
@@ -358,6 +364,9 @@ export type Database = {
           updated_at?: string;
         };
         Update: {
+          archived_at?: string | null;
+          archived_by?: string | null;
+          archived_reason?: string | null;
           city_id?: string;
           created_at?: string;
           description?: string | null;
@@ -630,6 +639,17 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      set_destination_tours_archived: {
+        Args: {
+          p_ids: string[];
+          p_scope_destination_id: string;
+          p_expected_rev: string;
+          p_expected_updated_at: Json;
+          p_reason: string;
+          p_restore: boolean;
+        };
+        Returns: Json;
+      };
       bulk_edit_destination_tours: {
         Args: {
           p_change_description: boolean;
