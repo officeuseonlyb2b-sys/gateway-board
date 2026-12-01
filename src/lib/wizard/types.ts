@@ -92,6 +92,7 @@ export interface RoutingDay {
   tour_titles_by_city?: Record<string, string>; // legacy single tour per city
   tours_selected_by_city?: Record<string, string[]>; // NEW multi-select: routing city id → array of tour titles
   tour_ids_by_city?: Record<string, string[]>; // stable destination-tour IDs persisted alongside display titles
+  tour_codes_by_city?: Record<string, string[]>; // immutable business keys for cross-application exchange
   from_city?: string; // free-text / city id, day 1 auto from departure_city
   to_city?: string; // mirror of to_city_id/city_id (kept in sync); "Departure" on last day
   travel_by?:

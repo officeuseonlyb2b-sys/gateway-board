@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Pencil, Landmark, MapPin, ArrowRight } from "lucide-react";
+import { Pencil, Landmark, MapPin, ArrowRight, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { db, useDB, type DestinationCity, type DestinationTour, type EntranceSite } from "@/lib/mock-store";
 import { Card } from "@/components/ui/card";
@@ -15,6 +15,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { inr } from "@/lib/format";
 import { notify } from "@/lib/notify";
+import { tourCodeOf } from "@/lib/tour-master";
+import { MasterExcelDialog } from "@/components/MasterExcelDialog";
+import { downloadMasterTemplate, exportMasterExcel } from "@/lib/master-excel-transfer";
+import { useVisibleSelection } from "@/lib/use-visible-selection";
+import { BulkActionsToolbar } from "@/components/BulkActionsToolbar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { MasterBulkEditDialog, type MasterBulkEditField } from "@/components/MasterBulkEditDialog";
+import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
+import { useAccessProfile } from "@/lib/crm/access";
+import { bulkDeleteCostingMasterRows, bulkEditCostingMasterRows, getMasterSyncState } from "@/lib/masters-remote";
+import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 export const Route = createFileRoute("/_authenticated/entrances")({
   head: () => ({ meta: [{ title: "Entrances — MP Tourism Hub" }] }),
@@ -26,13 +37,23 @@ type Row = {
   site: EntranceSite | undefined;
 };
 
+const ENTRANCE_BULK_FIELDS: MasterBulkEditField[] = [
+  { key: "indian_rate", label: "Indian rate (₹/person)", type: "number", initialValue: 0 },
+  { key: "foreigner_rate", label: "Foreigner rate (₹/person)", type: "number", initialValue: 0 },
+  { key: "student_rate", label: "Student rate (₹/person)", type: "number", initialValue: 0 },
+  { key: "notes", label: "Notes", type: "textarea", initialValue: "" },
+  { key: "is_active", label: "Status", type: "boolean", initialValue: true },
+];
+
 function EntrancesPage() {
+  const access = useAccessProfile();
   const data = useDB();
   const cities = useMemo(
     () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");
+  const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedId && cities.length) setSelectedId(cities[0].id);
@@ -42,7 +63,7 @@ function EntrancesPage() {
   const rows: Row[] = useMemo(() => {
     const tours = data.destination_tours
       .filter((t) => t.city_id === selectedId)
-      .sort((a, b) => a.title.localeCompare(b.title));
+      .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
     return tours.map((tour) => ({
       tour,
       site: data.entrance_sites.find((s) => s.tour_id === tour.id),
@@ -52,6 +73,15 @@ function EntrancesPage() {
   const [cityOpen, setCityOpen] = useState(false);
   const [editingCity, setEditingCity] = useState<DestinationCity | null>(null);
   const [editRow, setEditRow] = useState<Row | null>(null);
+  const selection = useVisibleSelection(rows.map((row) => row.tour.id));
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
+  const selectedRows = rows.filter((row) => selection.selected.has(row.tour.id));
+  const selectedFeeRows = selectedRows.filter((row) => row.site);
+  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && getMasterSyncState().status === "ready";
+  const bulkEditEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_EDIT === "true" && bulkWriteEnvironmentReady;
+  const bulkDeleteEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId).length;
@@ -60,13 +90,13 @@ function EntrancesPage() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div>
         <h1 className="text-2xl font-bold tracking-tight">Entrances</h1>
         <p className="text-sm text-muted-foreground mt-1">
           Manage entrance / monument charges by destination. Tour titles are managed inside{" "}
           <Link to="/destinations" className="text-primary underline underline-offset-2">Destinations</Link>.
         </p>
-      </div>
+      </div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setExcelOpen(true)}><Upload className="mr-1 h-4 w-4" />Import Excel</Button><Button variant="outline" size="sm" onClick={() => downloadMasterTemplate("entrances")}>Template</Button><Button size="sm" onClick={() => exportMasterExcel("entrances")}><Download className="mr-1 h-4 w-4" />Export Excel</Button></div></div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* City panel */}
@@ -125,6 +155,11 @@ function EntrancesPage() {
                   <div className="font-semibold">Entrance Fees in {selectedCity.name}</div>
                   <div className="text-xs text-muted-foreground">{rows.length} tour(s)</div>
                 </div>
+                {access.canManageCostingMasters && (
+                  <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={!rows.some((row) => row.site)}>
+                    Delete All Fees in {selectedCity.name}
+                  </Button>
+                )}
               </div>
               {rows.length === 0 ? (
                 <div className="p-12 text-center space-y-3">
@@ -138,10 +173,12 @@ function EntrancesPage() {
                   </Button>
                 </div>
               ) : (
+                <><div className="px-5 pt-3"><BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={() => setBulkEditOpen(true)} onDelete={() => setBulkDeleteOpen(true)} editDisabled={!access.canManageCostingMasters} editDisabledReason="Only a Super Admin can edit costing masters" /></div>
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Tour Title</TableHead>
+                      <TableHead className="w-10"><Checkbox aria-label="Select all visible entrance records" checked={selection.all} onCheckedChange={selection.toggleAll} /></TableHead>
+                      <TableHead>Tour</TableHead>
                       <TableHead>Indian (₹/pp)</TableHead>
                       <TableHead>Foreigner (₹/pp)</TableHead>
                       <TableHead>Student (₹/pp)</TableHead>
@@ -153,7 +190,8 @@ function EntrancesPage() {
                   <TableBody>
                     {rows.map((r) => (
                       <TableRow key={r.tour.id}>
-                        <TableCell className="font-medium">{r.tour.title}</TableCell>
+                        <TableCell><Checkbox aria-label={`Select ${r.tour.title}`} checked={selection.selected.has(r.tour.id)} onCheckedChange={() => selection.toggle(r.tour.id)} /></TableCell>
+                        <TableCell className="font-medium"><span className="font-mono text-xs">{tourCodeOf(r.tour)}</span><span className="mx-1 text-muted-foreground">—</span>{r.tour.title}</TableCell>
                         <TableCell className="tabular-nums">{r.site?.indian_rate ? inr(r.site.indian_rate) : "—"}</TableCell>
                         <TableCell className="tabular-nums">{r.site?.foreigner_rate ? inr(r.site.foreigner_rate) : "—"}</TableCell>
                         <TableCell className="tabular-nums">{r.site?.student_rate ? inr(r.site.student_rate) : "—"}</TableCell>
@@ -173,6 +211,7 @@ function EntrancesPage() {
                     ))}
                   </TableBody>
                 </Table>
+                </>
               )}
             </>
           )}
@@ -181,6 +220,83 @@ function EntrancesPage() {
 
       <CityDialog open={cityOpen} onOpenChange={setCityOpen} editing={editingCity} onSaved={(id) => setSelectedId(id)} />
       <PriceDialog row={editRow} onOpenChange={(v) => !v && setEditRow(null)} />
+      <MasterBulkEditDialog
+        open={bulkEditOpen}
+        onOpenChange={setBulkEditOpen}
+        title="Bulk Edit Entrance Fees"
+        description="Choose fee fields to apply to every selected tour. Tour Codes and titles are not editable here."
+        rows={selectedRows.map(({ tour, site }) => ({
+          id: tour.id,
+          label: `${tourCodeOf(tour)} — ${tour.title}`,
+          values: {
+            indian_rate: site?.indian_rate ?? 0,
+            foreigner_rate: site?.foreigner_rate ?? 0,
+            student_rate: site?.student_rate ?? 0,
+            notes: site?.notes ?? "",
+            is_active: site?.is_active ?? true,
+          },
+        }))}
+        fields={ENTRANCE_BULK_FIELDS}
+        saveEnabled={bulkEditEnabled}
+        saveDisabledReason="The Super Admin-only bulk RPC is prepared and isolated-tested, but staging/live writes remain disabled until this environment is verified."
+        onApply={async (ids, patch) => {
+          const result = await bulkEditCostingMasterRows("entrance_sites", ids, patch);
+          toast.success(`Entrance fees updated for ${result.updatedCount} selected tour(s).`);
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        title="Entrance Fees"
+        records={selectedRows.map(({ tour, site }) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}${site ? "" : " (no fee row configured)"}` }))}
+        dependencyPreview={[
+          `${selectedFeeRows.length} persisted fee row(s) match the selection; unconfigured rows are not deleted.`,
+          "The server checks exact fee IDs in quotation, routing, and Portal snapshots and stores a full backup before mutation.",
+        ]}
+        confirmationText={`DELETE ENTRANCE FEES (${selectedFeeRows.length})`}
+        deleteEnabled={bulkDeleteEnabled && selectedFeeRows.length > 0}
+        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_COSTING_MASTER_BULK_DELETE only after migrations and a pre-activation backup are verified."}
+        onConfirm={async () => {
+          const confirmation = `DELETE ENTRANCE FEES (${selectedFeeRows.length})`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "entrance_sites",
+            ids: selectedRows.map(({ tour }) => tour.id),
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteAllOpen}
+        onOpenChange={setBulkDeleteAllOpen}
+        title={`All Entrance Fees in ${selectedCity?.name ?? "selected destination"}`}
+        records={rows.filter(({ site }) => site).map(({ tour }) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
+        dependencyPreview={[
+          `${rows.filter(({ site }) => site).length} fee row(s) in this destination will be backed up before deletion.`,
+          "The database rejects the entire scope if any fee ID is referenced by saved quotation, routing, or Portal JSON.",
+        ]}
+        isDeleteAll
+        confirmationText={`DELETE ALL ENTRANCE FEES — ${selectedCity?.name ?? ""}`}
+        deleteEnabled={bulkDeleteEnabled && rows.some((row) => row.site)}
+        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete All requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_COSTING_MASTER_BULK_DELETE only after this scoped operation is verified."}
+        onConfirm={async () => {
+          const confirmation = `DELETE ALL ENTRANCE FEES — ${selectedCity?.name ?? ""}`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "entrance_sites",
+            ids: [],
+            scopeDestinationId: selectedId,
+            deleteAll: true,
+            confirmation,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterExcelDialog module="entrances" open={excelOpen} onOpenChange={setExcelOpen} />
     </div>
   );
 }

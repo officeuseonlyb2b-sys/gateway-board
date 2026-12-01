@@ -344,6 +344,7 @@ export type Database = {
           created_at: string;
           description: string | null;
           id: string;
+          tour_code: string;
           title: string;
           updated_at: string;
         };
@@ -352,6 +353,7 @@ export type Database = {
           created_at?: string;
           description?: string | null;
           id: string;
+          tour_code: string;
           title: string;
           updated_at?: string;
         };
@@ -360,6 +362,7 @@ export type Database = {
           created_at?: string;
           description?: string | null;
           id?: string;
+          tour_code?: string;
           title?: string;
           updated_at?: string;
         };
@@ -627,6 +630,62 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      bulk_edit_destination_tours: {
+        Args: {
+          p_change_description: boolean;
+          p_change_title: boolean;
+          p_description: string | null;
+          p_expected_updated_at: Json;
+          p_title: string | null;
+          p_tour_ids: string[];
+        };
+        Returns: {
+          city_id: string;
+          created_at: string;
+          description: string | null;
+          id: string;
+          tour_code: string;
+          title: string;
+          updated_at: string;
+        }[];
+      };
+      create_destination_tour_with_generated_code: {
+        Args: {
+          p_city_id: string;
+          p_description?: string | null;
+          p_title: string;
+        };
+        Returns: {
+          city_id: string;
+          created_at: string;
+          description: string | null;
+          id: string;
+          tour_code: string;
+          title: string;
+          updated_at: string;
+        };
+      };
+      bulk_edit_costing_master_rows: {
+        Args: {
+          p_collection: string;
+          p_expected_rev: string;
+          p_ids: string[];
+          p_patch: Json;
+        };
+        Returns: Json;
+      };
+      bulk_delete_costing_master_rows: {
+        Args: {
+          p_collection: string;
+          p_confirmation: string;
+          p_delete_all: boolean;
+          p_expected_rev: string;
+          p_expected_updated_at: Json | null;
+          p_ids: string[];
+          p_scope_destination_id: string;
+        };
+        Returns: Json;
+      };
       finalize_crm_quotation_version: {
         Args: { p_draft_id?: string | null; p_query_id: string; p_quote: Json };
         Returns: Json;

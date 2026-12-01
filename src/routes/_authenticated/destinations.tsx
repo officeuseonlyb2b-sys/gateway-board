@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { Plus, Pencil, Trash2, MapPin, Route as RouteIcon } from "lucide-react";
+import { Plus, Pencil, Trash2, MapPin, Route as RouteIcon, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { db, useDB, type DestinationCity, type DestinationTour } from "@/lib/mock-store";
 import { Card } from "@/components/ui/card";
@@ -28,7 +28,16 @@ import {
 } from "@/components/ui/table";
 import { notify } from "@/lib/notify";
 import { destinationsRemote } from "@/lib/destinations-remote";
-import { isSalesRole, useAccessProfile } from "@/lib/crm/access";
+import { bulkDeleteCostingMasterRows, getMasterSyncState } from "@/lib/masters-remote";
+import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
+import { useAccessProfile } from "@/lib/crm/access";
+import { matchesTourSearch, normalizeTourCode, tourCodeOf, tourMasterLabel } from "@/lib/tour-master";
+import { MasterExcelDialog } from "@/components/MasterExcelDialog";
+import { downloadMasterTemplate, exportMasterExcel } from "@/lib/master-excel-transfer";
+import { useVisibleSelection } from "@/lib/use-visible-selection";
+import { BulkActionsToolbar } from "@/components/BulkActionsToolbar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
 
 export const Route = createFileRoute("/_authenticated/destinations")({
   head: () => ({ meta: [{ title: "Destinations — MP Tourism Hub" }] }),
@@ -37,13 +46,15 @@ export const Route = createFileRoute("/_authenticated/destinations")({
 
 function DestinationsPage() {
   const access = useAccessProfile();
-  const readOnly = isSalesRole(access.role);
+  const readOnly = !access.canManageCostingMasters;
   const data = useDB();
   const cities = useMemo(
     () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");
+  const [tourSearch, setTourSearch] = useState("");
+  const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedId && cities.length) setSelectedId(cities[0].id);
@@ -54,14 +65,32 @@ function DestinationsPage() {
     () =>
       data.destination_tours
         .filter((t) => t.city_id === selectedId)
-        .sort((a, b) => a.title.localeCompare(b.title)),
-    [data.destination_tours, selectedId],
+        .filter((t) => matchesTourSearch(t, tourSearch))
+        .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b))),
+    [data.destination_tours, selectedId, tourSearch],
   );
 
   const [cityOpen, setCityOpen] = useState(false);
   const [editingCity, setEditingCity] = useState<DestinationCity | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const [editingTour, setEditingTour] = useState<DestinationTour | null>(null);
+  const selection = useVisibleSelection(tours.map((tour) => tour.id));
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkSelectedTours, setBulkSelectedTours] = useState<DestinationTour[]>([]);
+  const [bulkChangeTitle, setBulkChangeTitle] = useState(false);
+  const [bulkChangeDescription, setBulkChangeDescription] = useState(false);
+  const [bulkTitle, setBulkTitle] = useState("");
+  const [bulkDescription, setBulkDescription] = useState("");
+  const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkResults, setBulkResults] = useState<DestinationTour[] | null>(null);
+  const bulkEditEnabled = import.meta.env.VITE_ENABLE_DESTINATION_BULK_EDIT === "true";
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
+  const selectedTours = tours.filter((tour) => selection.selected.has(tour.id));
+  const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId);
+  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && getMasterSyncState().status === "ready";
+  const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
+  const bulkDeleteEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId).length;
@@ -77,7 +106,7 @@ function DestinationsPage() {
     }
   }
   async function deleteTour(t: DestinationTour) {
-    if (!confirm(`Delete "${t.title}"?\n\nThis will remove it from Entrances and Guide.`)) return;
+    if (!confirm(`Delete "${tourMasterLabel(t)}"?\n\nThis will remove it from Entrances and Guide.`)) return;
     try {
       await destinationsRemote.deleteTour(t.id);
       toast.success("Tour deleted.");
@@ -86,16 +115,71 @@ function DestinationsPage() {
     }
   }
 
+  function openBulkEditor() {
+    const selected = tours.filter((tour) => selection.selected.has(tour.id));
+    setBulkSelectedTours(selected);
+    setBulkChangeTitle(false);
+    setBulkChangeDescription(false);
+    setBulkTitle("");
+    setBulkDescription("");
+    setBulkResults(null);
+    setBulkEditOpen(true);
+  }
+
+  async function submitBulkEdit() {
+    if (!bulkChangeTitle && !bulkChangeDescription) {
+      toast.error("Select Title and/or Description to change.");
+      return;
+    }
+    if (bulkChangeTitle && !bulkTitle.trim()) {
+      toast.error("Tour Title cannot be blank.");
+      return;
+    }
+    if (bulkSelectedTours.length > 200) {
+      toast.error("Select no more than 200 tours per bulk edit.");
+      return;
+    }
+    if (bulkSelectedTours.some((tour) => !tour.updated_at)) {
+      toast.error("Authoritative timestamps are missing. Refresh the destination records and retry.");
+      return;
+    }
+
+    setBulkSaving(true);
+    try {
+      const updated = await destinationsRemote.bulkEditTours({
+        tourIds: bulkSelectedTours.map((tour) => tour.id),
+        changeTitle: bulkChangeTitle,
+        title: bulkChangeTitle ? bulkTitle.trim() : null,
+        changeDescription: bulkChangeDescription,
+        description: bulkChangeDescription ? bulkDescription.trim() || null : null,
+        expectedUpdatedAt: Object.fromEntries(
+          bulkSelectedTours.map((tour) => [tour.id, tour.updated_at!]),
+        ),
+      });
+      if (updated.length !== bulkSelectedTours.length) {
+        throw new Error(`The database returned ${updated.length} row(s) for ${bulkSelectedTours.length} selected tour(s).`);
+      }
+      setBulkResults(updated);
+      selection.clear();
+      toast.success(`Bulk edit completed for ${updated.length} tour(s).`);
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setBulkSaving(false);
+    }
+  }
+
   const selectedCity = cities.find((c) => c.id === selectedId);
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
         <h1 className="text-2xl font-bold tracking-tight">Destinations</h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Master data for cities & tour titles. Used by Entrances and Guide modules.
+          Master data for immutable Tour Codes and tour titles. Used by Entrances and Guide modules.
         </p>
-      </div>
+        </div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setExcelOpen(true)}><Upload className="mr-1 h-4 w-4" />Import Excel</Button><Button variant="outline" size="sm" onClick={() => downloadMasterTemplate("destinations")}>Template</Button><Button size="sm" onClick={() => exportMasterExcel("destinations")}><Download className="mr-1 h-4 w-4" />Export Excel</Button></div></div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* City panel */}
@@ -191,11 +275,17 @@ function DestinationsPage() {
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between px-5 py-3 border-b">
+              <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b">
                 <div>
                   <div className="font-semibold">Tours in {selectedCity.name}</div>
                   <div className="text-xs text-muted-foreground">{tours.length} tour(s)</div>
                 </div>
+                <Input
+                  value={tourSearch}
+                  onChange={(event) => setTourSearch(event.target.value)}
+                  placeholder="Search Tour Code or Title…"
+                  className="h-9 w-56"
+                />
                 {!readOnly && (
                   <Button
                     size="sm"
@@ -205,6 +295,11 @@ function DestinationsPage() {
                     }}
                   >
                     <Plus className="h-4 w-4 mr-1.5" /> Add Tour
+                  </Button>
+                )}
+                {!readOnly && (
+                  <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={allCityTours.length === 0}>
+                    Delete All Tours in {selectedCity.name}
                   </Button>
                 )}
               </div>
@@ -227,9 +322,12 @@ function DestinationsPage() {
                   )}
                 </div>
               ) : (
+                <><div className="px-5 pt-3"><BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={openBulkEditor} onDelete={() => setBulkDeleteOpen(true)} editDisabled={readOnly} editDisabledReason="Your role cannot edit destination masters" /></div>
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10"><Checkbox aria-label="Select all visible tours" checked={selection.all} onCheckedChange={selection.toggleAll} /></TableHead>
+                      <TableHead>Tour Code</TableHead>
                       <TableHead>Tour Title</TableHead>
                       <TableHead>Description</TableHead>
                       <TableHead className="w-24 text-right">Actions</TableHead>
@@ -238,6 +336,8 @@ function DestinationsPage() {
                   <TableBody>
                     {tours.map((t) => (
                       <TableRow key={t.id}>
+                        <TableCell><Checkbox aria-label={`Select ${t.title}`} checked={selection.selected.has(t.id)} onCheckedChange={() => selection.toggle(t.id)} /></TableCell>
+                        <TableCell className="font-mono text-xs font-semibold">{tourCodeOf(t)}</TableCell>
                         <TableCell className="font-medium">{t.title}</TableCell>
                         <TableCell className="text-muted-foreground text-xs max-w-xl">
                           {t.description || "—"}
@@ -265,11 +365,230 @@ function DestinationsPage() {
                     ))}
                   </TableBody>
                 </Table>
+                </>
               )}
             </>
           )}
         </Card>
       </div>
+
+      <Dialog
+        open={bulkEditOpen}
+        onOpenChange={(open) => {
+          setBulkEditOpen(open);
+          if (!open) {
+            setBulkResults(null);
+            setBulkSelectedTours([]);
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Bulk Edit Tours</DialogTitle>
+            <DialogDescription>
+              Review the selected tours, choose which fields to change, and confirm the preview.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="rounded-md border bg-muted/30 px-3 py-2 text-sm font-medium">
+              {bulkSelectedTours.length} tour(s) selected
+              {bulkSelectedTours.length > 200 && (
+                <span className="ml-2 text-destructive">The RPC limit is 200 tours per request.</span>
+              )}
+            </div>
+
+            {bulkResults ? (
+              <section className="space-y-2" aria-live="polite">
+                <h3 className="font-semibold">Database results: {bulkResults.length} tour(s) updated</h3>
+                <div className="max-h-80 overflow-auto rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Tour Code</TableHead>
+                        <TableHead>Tour Title</TableHead>
+                        <TableHead>Description</TableHead>
+                        <TableHead>Database updated_at</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {bulkResults.map((tour) => (
+                        <TableRow key={tour.id}>
+                          <TableCell className="font-mono text-xs">{tourCodeOf(tour)}</TableCell>
+                          <TableCell>{tour.title}</TableCell>
+                          <TableCell className="max-w-xs truncate">{tour.description || "—"}</TableCell>
+                          <TableCell className="font-mono text-xs">{tour.updated_at}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+                <p className="text-xs text-muted-foreground">Destination records were refreshed from the database after the RPC completed.</p>
+              </section>
+            ) : (
+              <>
+                <div className="space-y-3 rounded-md border p-4">
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id="bulk-change-title"
+                      checked={bulkChangeTitle}
+                      onCheckedChange={(checked) => setBulkChangeTitle(checked === true)}
+                    />
+                    <Label htmlFor="bulk-change-title">Change Tour Title for all selected tours</Label>
+                  </div>
+                  <Input
+                    value={bulkTitle}
+                    onChange={(event) => setBulkTitle(event.target.value)}
+                    placeholder="Enter the new shared title"
+                    disabled={!bulkChangeTitle || bulkSaving}
+                  />
+                  <div className="flex items-center gap-2">
+                    <Checkbox
+                      id="bulk-change-description"
+                      checked={bulkChangeDescription}
+                      onCheckedChange={(checked) => setBulkChangeDescription(checked === true)}
+                    />
+                    <Label htmlFor="bulk-change-description">Change Description for all selected tours</Label>
+                  </div>
+                  <Textarea
+                    value={bulkDescription}
+                    onChange={(event) => setBulkDescription(event.target.value)}
+                    placeholder="Enter a shared description; leave blank to clear it"
+                    rows={3}
+                    disabled={!bulkChangeDescription || bulkSaving}
+                  />
+                </div>
+
+                <section className="space-y-2">
+                  <h3 className="font-semibold">Before / after preview</h3>
+                  <div className="max-h-80 overflow-auto rounded-md border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Tour Code</TableHead>
+                          <TableHead>Title: before → after</TableHead>
+                          <TableHead>Description: before → after</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {bulkSelectedTours.map((tour) => (
+                          <TableRow key={tour.id}>
+                            <TableCell className="font-mono text-xs">{tourCodeOf(tour)}</TableCell>
+                            <TableCell className="min-w-56">
+                              <span className="text-muted-foreground">{tour.title}</span>
+                              <span aria-hidden="true"> → </span>
+                              <span className="font-medium">{bulkChangeTitle ? bulkTitle.trim() || "(required)" : tour.title}</span>
+                            </TableCell>
+                            <TableCell className="min-w-64">
+                              <span className="text-muted-foreground">{tour.description || "—"}</span>
+                              <span aria-hidden="true"> → </span>
+                              <span className="font-medium">
+                                {bulkChangeDescription ? bulkDescription.trim() || "(clear)" : tour.description || "—"}
+                              </span>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </section>
+
+                {bulkSelectedTours.some((tour) => !tour.updated_at) && (
+                  <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+                    Authoritative database timestamps are missing for one or more tours. Refresh the destination records before editing.
+                  </p>
+                )}
+                {!bulkEditSaveEnabled && (
+                  <p className="rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm">
+                    Preview only: saving requires an active Super Admin, ready destination sync, both explicit local-isolated-target and feature flags, and a current database timestamp.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
+          <DialogFooter>
+            {bulkResults ? (
+              <Button onClick={() => setBulkEditOpen(false)}>Done</Button>
+            ) : (
+              <>
+                <Button variant="outline" onClick={() => setBulkEditOpen(false)} disabled={bulkSaving}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={submitBulkEdit}
+                  disabled={
+                    bulkSaving ||
+                    !bulkEditSaveEnabled ||
+                    (!bulkChangeTitle && !bulkChangeDescription) ||
+                    (bulkChangeTitle && !bulkTitle.trim()) ||
+                    bulkSelectedTours.length === 0 ||
+                    bulkSelectedTours.length > 200 ||
+                    bulkSelectedTours.some((tour) => !tour.updated_at)
+                  }
+                  title={!bulkEditSaveEnabled ? "Writes require a verified isolated target or approved staging build, Super Admin access and synchronized data" : undefined}
+                >
+                  {bulkSaving ? "Applying…" : bulkEditSaveEnabled ? "Confirm & Apply" : "Confirm (writes disabled)"}
+                </Button>
+              </>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        title="Destinations & Tours"
+        records={selectedTours.map((tour) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
+        dependencyPreview={[
+          `${data.entrance_sites.filter((site) => selectedTours.some((tour) => tour.id === site.tour_id)).length} linked entrance-fee record(s) would be affected.`,
+          `${data.guides.filter((guide) => selectedTours.some((tour) => tour.id === guide.tour_id)).length} linked guide-pricing record(s) would be affected.`,
+          "The database checks quotation versions, itinerary routing, Portal snapshots, and Tour Code history again before allowing deletion.",
+        ]}
+        confirmationText={`DELETE TOURS (${selectedTours.length})`}
+        deleteEnabled={bulkDeleteEnabled && selectedTours.length > 0 && selectedTours.every((tour) => !!tour.updated_at)}
+        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_DESTINATION_BULK_DELETE only after migrations and a pre-activation backup are verified."}
+        onConfirm={async () => {
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "destination_tours",
+            ids: selectedTours.map((tour) => tour.id),
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation: `DELETE TOURS (${selectedTours.length})`,
+            expectedUpdatedAt: Object.fromEntries(selectedTours.map((tour) => [tour.id, tour.updated_at!])),
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteAllOpen}
+        onOpenChange={setBulkDeleteAllOpen}
+        title={`All Tours in ${selectedCity?.name ?? "selected destination"}`}
+        records={allCityTours.map((tour) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
+        dependencyPreview={[
+          `${data.entrance_sites.filter((site) => allCityTours.some((tour) => tour.id === site.tour_id)).length} linked entrance-fee row(s) and ${data.guides.filter((guide) => allCityTours.some((tour) => tour.id === guide.tour_id)).length} linked guide row(s) are included in the audited backup.`,
+          "The server blocks the whole operation if any selected Tour Code is referenced by a quotation, itinerary, routing registry, Portal snapshot, or Tour Code history.",
+        ]}
+        isDeleteAll
+        confirmationText={`DELETE ALL TOURS — ${selectedCity?.name ?? ""}`}
+        deleteEnabled={bulkDeleteEnabled && allCityTours.length > 0 && allCityTours.every((tour) => !!tour.updated_at)}
+        deleteDisabledReason={!bulkWriteEnvironmentReady ? "Delete All requires synchronized data and a verified isolated target or approved staging build." : "Enable VITE_ENABLE_DESTINATION_BULK_DELETE only after the scoped delete has been verified."}
+        onConfirm={async () => {
+          const confirmation = `DELETE ALL TOURS — ${selectedCity?.name ?? ""}`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "destination_tours",
+            ids: [],
+            scopeDestinationId: selectedId,
+            deleteAll: true,
+            confirmation,
+            expectedUpdatedAt: Object.fromEntries(allCityTours.map((tour) => [tour.id, tour.updated_at!])),
+          });
+          selection.clear();
+          return result;
+        }}
+      />
 
       <CityDialog
         open={cityOpen}
@@ -283,6 +602,7 @@ function DestinationsPage() {
         editing={editingTour}
         cityId={selectedId}
       />
+      <MasterExcelDialog module="destinations" open={excelOpen} onOpenChange={setExcelOpen} />
     </div>
   );
 }
@@ -379,10 +699,14 @@ function TourDialog({
   editing: DestinationTour | null;
   cityId: string;
 }) {
+  // Off until the allocator migration and API authorization pass controlled staging verification.
+  const automaticTourCodes = import.meta.env.VITE_ENABLE_TOUR_CODE_ALLOCATOR === "true";
+  const [tourCode, setTourCode] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   useEffect(() => {
     if (open) {
+      setTourCode(editing ? tourCodeOf(editing) : "");
       setTitle(editing?.title ?? "");
       setDescription(editing?.description ?? "");
     }
@@ -393,24 +717,43 @@ function TourDialog({
   async function save() {
     if (!cityId) return toast.error("Select a city first.");
     const t = title.trim();
+    const code = normalizeTourCode(tourCode);
     if (!t) return toast.error("Tour title is required.");
+    if (!automaticTourCodes && !code) return toast.error("Tour Code is required.");
+    if (!automaticTourCodes && !/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(code)) {
+      return toast.error("Tour Code may contain only letters, numbers, hyphens, and underscores (maximum 64 characters).");
+    }
     setSaving(true);
     try {
       if (editing) {
-        await destinationsRemote.updateTour(editing.id, { title: t, description });
+        const exists = db.get().destination_tours.some(
+          (x) => x.id !== editing.id && tourCodeOf(x).toLowerCase() === code.toLowerCase(),
+        );
+        if (exists) {
+          setSaving(false);
+          return toast.error("Tour Code already exists. Choose a different code.");
+        }
+        await destinationsRemote.updateTour(editing.id, { tour_code: code, title: t, description });
         toast.success("Tour updated.");
         notify.info("Tour Updated", `${t} updated across Entrances & Guide.`);
       } else {
+        if (automaticTourCodes) {
+          const created = await destinationsRemote.addTourWithGeneratedCode({ city_id: cityId, title: t, description });
+          toast.success(`Tour added with code ${created.tour_code}.`);
+          notify.success("Tour Added", `${created.tour_code} is now available in Entrances & Guide.`);
+          onOpenChange(false);
+          return;
+        }
         const exists = db
           .get()
           .destination_tours.some(
-            (x) => x.city_id === cityId && x.title.toLowerCase() === t.toLowerCase(),
+            (x) => tourCodeOf(x).toLowerCase() === code.toLowerCase(),
           );
         if (exists) {
           setSaving(false);
-          return toast.error("Tour already exists in this city.");
+          return toast.error("Tour Code already exists. Codes are unique across the tour master.");
         }
-        await destinationsRemote.addTour({ city_id: cityId, title: t, description });
+        await destinationsRemote.addTour({ city_id: cityId, tour_code: code, title: t, description });
         toast.success("Tour added.");
         notify.success("Tour Added", `${t} is now available in Entrances & Guide.`);
       }
@@ -434,6 +777,16 @@ function TourDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
+          <div>
+            <Label>Tour Code *</Label>
+            <Input
+              value={automaticTourCodes && !editing ? "Automatically Generated" : tourCode}
+              onChange={(e) => setTourCode(e.target.value.toUpperCase())}
+              placeholder="e.g. AM-HDCT"
+              disabled={automaticTourCodes && !editing}
+            />
+            {editing && <p className="mt-1 text-xs text-muted-foreground">Changing a code preserves the Tour UUID and relationships. The former code remains reserved for historical lookup.</p>}
+          </div>
           <div>
             <Label>Tour Title *</Label>
             <Input

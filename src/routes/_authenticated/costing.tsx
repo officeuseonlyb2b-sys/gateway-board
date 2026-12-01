@@ -62,6 +62,7 @@ import {
   type GuideLanguage,
 } from "@/lib/mock-store";
 import { useAuth } from "@/lib/auth-mock";
+import { tourCodeOf } from "@/lib/tour-master";
 import {
   useDraft,
   writeDraft,
@@ -3585,13 +3586,16 @@ export function CustomizedRoutingEditor({
                           if (!destCity) return [] as Array<{ id: string; title: string }>;
                           return [...d.destination_tours]
                             .filter((tour) => tour.city_id === destCity.id)
-                            .sort((a, b) => a.title.localeCompare(b.title));
+                            .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
                         };
                         const selectedMap = r.tours_selected_by_city || {};
                         const selectedIdMap = r.tour_ids_by_city || {};
-                        const toggle = (cid: string, tour: { id: string; title: string }) => {
+                        const selectedCodeMap = r.tour_codes_by_city || {};
+                        const toggle = (cid: string, tour: { id: string; title: string; tour_code?: string }) => {
                           const list = selectedMap[cid] || [];
                           const idList = selectedIdMap[cid] || [];
+                          const codeList = selectedCodeMap[cid] || [];
+                          const code = tourCodeOf(tour);
                           const isSelected = list.includes(tour.title) || idList.includes(tour.id);
                           const next = isSelected
                             ? list.filter((title) => title !== tour.title)
@@ -3599,9 +3603,13 @@ export function CustomizedRoutingEditor({
                           const nextIds = isSelected
                             ? idList.filter((id) => id !== tour.id)
                             : [...idList, tour.id];
+                          const nextCodes = isSelected
+                            ? codeList.filter((value) => value !== code)
+                            : [...codeList, code];
                           updateRow(i, {
                             tours_selected_by_city: { ...selectedMap, [cid]: next },
                             tour_ids_by_city: { ...selectedIdMap, [cid]: nextIds },
+                            tour_codes_by_city: { ...selectedCodeMap, [cid]: nextCodes },
                           });
                         };
                         if (allIds.length === 0) {
@@ -3662,7 +3670,7 @@ export function CustomizedRoutingEditor({
                                             onCheckedChange={() => toggle(cid, tour)}
                                             className="mt-0.5"
                                           />
-                                          <span className="flex-1">{tour.title}</span>
+                                          <span className="flex-1"><span className="font-mono">{tourCodeOf(tour)}</span> — {tour.title}</span>
                                         </label>
                                       ))
                                     )}

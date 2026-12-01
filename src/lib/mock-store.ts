@@ -312,9 +312,13 @@ export interface DestinationCity {
 export interface DestinationTour {
   id: string;
   city_id: string;
+  /** Immutable cross-application business key; `id` remains the internal FK. */
+  tour_code?: string;
   title: string;
   description?: string;
   created_at: string;
+  /** Authoritative database concurrency token; absent only for unsynced local seeds. */
+  updated_at?: string;
 }
 
 export const GUIDE_LANGUAGES = [
@@ -3224,17 +3228,20 @@ export const db = {
   addDestinationTour(
     input: {
       city_id: string;
+      tour_code: string;
       title: string;
       description?: string;
       forcedId?: string;
+      updated_at?: string;
     },
   ): DestinationTour | null {
     const d = load();
 
     const title =
       input.title.trim();
+    const tourCode = input.tour_code.trim().toUpperCase();
 
-    if (!title) return null;
+    if (!title || !tourCode) return null;
 
     const city =
       d.destination_cities.find(
@@ -3248,10 +3255,7 @@ export const db = {
     if (
       d.destination_tours.some(
         (t) =>
-          t.city_id ===
-            city.id &&
-          t.title.toLowerCase() ===
-            title.toLowerCase(),
+          (t.tour_code ?? `LEGACY-${t.id}`.toUpperCase()) === tourCode,
       )
     ) {
       return null;
@@ -3264,12 +3268,14 @@ export const db = {
           uid(),
         city_id:
           city.id,
+        tour_code: tourCode,
         title,
         description:
           input.description
             ?.trim() ||
           undefined,
         created_at: now(),
+        ...(input.updated_at ? { updated_at: input.updated_at } : {}),
       };
 
     d.destination_tours.push(
@@ -3320,8 +3326,11 @@ export const db = {
   updateDestinationTour(
     id: string,
     patch: {
+      /** The remote database authorizes/audits code changes; local state mirrors it. */
+      tour_code?: string;
       title?: string;
       description?: string;
+      updated_at?: string;
     },
   ) {
     const d = load();
@@ -3332,6 +3341,12 @@ export const db = {
       );
 
     if (!t) return;
+
+    if (patch.tour_code != null) {
+      const code = patch.tour_code.trim().toUpperCase();
+      if (!code || d.destination_tours.some((other) => other.id !== id && (other.tour_code ?? `LEGACY-${other.id}`.toUpperCase()) === code)) return false;
+      t.tour_code = code;
+    }
 
     if (
       patch.title != null
@@ -3385,8 +3400,13 @@ export const db = {
         undefined;
     }
 
+    if (patch.updated_at !== undefined) {
+      t.updated_at = patch.updated_at;
+    }
+
     persist();
     emit();
+    return true;
   },
 
   deleteDestinationTour(

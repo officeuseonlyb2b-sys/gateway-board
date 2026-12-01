@@ -5,9 +5,11 @@
 import { supabase } from "@/integrations/supabase/client";
 import { db } from "@/lib/mock-store";
 import { reportMasterSyncIssue } from "@/lib/masters-remote";
+import { normalizeTourCode, tourCodeOf } from "@/lib/tour-master";
+import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 type RemoteCity = { id: string; name: string };
-type RemoteTour = { id: string; city_id: string; title: string; description: string | null };
+type RemoteTour = { id: string; city_id: string; tour_code: string; title: string; description: string | null; updated_at: string };
 
 let started = false;
 let allowSeed = true;
@@ -17,7 +19,7 @@ let pulling: Promise<void> | null = null;
 async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] } | null> {
   const [{ data: cities, error: e1 }, { data: tours, error: e2 }] = await Promise.all([
     supabase.from("destination_cities").select("id,name"),
-    supabase.from("destination_tours").select("id,city_id,title,description"),
+    supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at"),
   ]);
   if (e1 || e2) {
     const error = e1 ?? e2;
@@ -51,6 +53,7 @@ async function seedRemoteFromLocal() {
       local.destination_tours.map((t) => ({
         id: t.id,
         city_id: t.city_id,
+        tour_code: tourCodeOf(t),
         title: t.title,
         description: t.description ?? null,
       })),
@@ -107,12 +110,16 @@ export function pullDestinations(): Promise<void> {
       if (!lt) {
         db.addDestinationTour({
           city_id: rt.city_id,
+          tour_code: rt.tour_code,
           title: rt.title,
           description: rt.description ?? undefined,
           forcedId: rt.id,
+          updated_at: rt.updated_at,
         });
-      } else if (lt.title !== rt.title || (lt.description ?? "") !== (rt.description ?? "")) {
-        db.updateDestinationTour(rt.id, { title: rt.title, description: rt.description ?? "" });
+      } else if (lt.title !== rt.title || lt.tour_code !== rt.tour_code || (lt.description ?? "") !== (rt.description ?? "") || lt.updated_at !== rt.updated_at) {
+        // The remote database enforces immutability. This local cache update only
+        // hydrates a legacy browser record after the one-time SQL backfill.
+        db.updateDestinationTour(rt.id, { tour_code: rt.tour_code, title: rt.title, description: rt.description ?? "", updated_at: rt.updated_at });
       }
     }
     for (const lt of after.destination_tours) {
@@ -175,11 +182,12 @@ export const destinationsRemote = {
     if (error) throw new Error(error.message);
     await pullDestinations();
   },
-  async addTour(input: { city_id: string; title: string; description?: string }) {
+  async addTour(input: { city_id: string; tour_code: string; title: string; description?: string }) {
     const id = `dt_${crypto.randomUUID()}`;
     const { error } = await supabase.from("destination_tours").insert({
       id,
       city_id: input.city_id,
+      tour_code: normalizeTourCode(input.tour_code),
       title: input.title.trim(),
       description: input.description?.trim() || null,
     });
@@ -187,19 +195,69 @@ export const destinationsRemote = {
     await pullDestinations();
     return id;
   },
-  async updateTour(id: string, patch: { title?: string; description?: string }) {
+  /** Staging-only activation path; requires the reviewed allocator migration. */
+  async addTourWithGeneratedCode(input: { city_id: string; title: string; description?: string }) {
+    const { data, error } = await supabase.rpc("create_destination_tour_with_generated_code", {
+      p_city_id: input.city_id,
+      p_title: input.title.trim(),
+      p_description: input.description?.trim() || null,
+    });
+    if (error) throw new Error(error.message);
+    await pullDestinations();
+    return data as { id: string; tour_code: string };
+  },
+  async updateTour(id: string, patch: { tour_code?: string; title?: string; description?: string }) {
     const { error } = await supabase
       .from("destination_tours")
       .update({
+        ...(patch.tour_code != null ? { tour_code: normalizeTourCode(patch.tour_code) } : {}),
         ...(patch.title != null ? { title: patch.title.trim() } : {}),
         ...(patch.description !== undefined
           ? { description: patch.description.trim() || null }
           : {}),
-        updated_at: new Date().toISOString(),
       })
       .eq("id", id);
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (error.code === "23505") throw new Error("Tour Code already exists or is reserved as a historical code.");
+      if (error.code === "42501") throw new Error("Only an active linked Super Admin may change a Tour Code.");
+      throw new Error(error.message);
+    }
     await pullDestinations();
+  },
+  async bulkEditTours(input: {
+    tourIds: string[];
+    changeTitle: boolean;
+    title: string | null;
+    changeDescription: boolean;
+    description: string | null;
+    expectedUpdatedAt: Record<string, string>;
+  }) {
+    if (import.meta.env.VITE_ENABLE_DESTINATION_BULK_EDIT !== "true") {
+      throw new Error("Destination Bulk Edit is disabled until this environment has been verified.");
+    }
+    if (!isVerifiedBulkMutationTarget()) {
+      throw new Error("Destination Bulk Edit requires a verified isolated target or a staging build whose URL matches its approved target.");
+    }
+    const { data, error } = await supabase.rpc("bulk_edit_destination_tours", {
+      p_tour_ids: input.tourIds,
+      p_change_title: input.changeTitle,
+      p_title: input.title,
+      p_change_description: input.changeDescription,
+      p_description: input.description,
+      p_expected_updated_at: input.expectedUpdatedAt,
+    });
+    if (error) {
+      if (error.message.includes("changed since preview")) {
+        throw new Error("One or more tours changed since preview. Refresh and review the latest records.");
+      }
+      throw new Error(error.message);
+    }
+    const updatedTours = (data ?? []).map((tour) => ({
+      ...tour,
+      description: tour.description ?? undefined,
+    }));
+    await pullDestinations();
+    return updatedTours;
   },
   async deleteTour(id: string) {
     const { error } = await supabase.from("destination_tours").delete().eq("id", id);
