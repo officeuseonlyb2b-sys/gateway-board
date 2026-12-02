@@ -265,6 +265,46 @@ export async function bulkDeleteCostingMasterRows(input: {
   };
 }
 
+/** Audited reversible Tour archive. No linked Fee/Guide/Hotel rows are removed. */
+export async function setDestinationToursArchived(input: {
+  tourIds: string[];
+  scopeDestinationId: string;
+  expectedUpdatedAt: Record<string, string>;
+  reason: string;
+  restore: boolean;
+}): Promise<{ updatedCount: number; auditId: number }> {
+  if (import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true") {
+    throw new Error("Tour archival is disabled until the reviewed database migration is installed.");
+  }
+  if (!isVerifiedBulkMutationTarget()) throw new Error("Tour archival requires an approved, pinned API.");
+  if (!ready || readOnlyMode || syncState.status !== "ready" || !myRev || pending || pushTimer) {
+    throw new Error("Master synchronization is not ready. Refresh and retry.");
+  }
+  if (!input.tourIds.length || input.tourIds.length > 200) {
+    throw new Error("Select between 1 and 200 tours.");
+  }
+
+  const { data, error } = await supabase.rpc("set_destination_tours_archived", {
+    p_ids: input.tourIds,
+    p_scope_destination_id: input.scopeDestinationId,
+    p_expected_rev: myRev,
+    p_expected_updated_at: input.expectedUpdatedAt,
+    p_reason: input.reason,
+    p_restore: input.restore,
+  });
+  if (error) throw new Error(error.message);
+  const result = data as { updated_count?: number; audit_id?: number; rev?: string; data?: unknown } | null;
+  if (!result?.rev || !isUsable(result.data) || result.updated_count !== input.tourIds.length || !result.audit_id) {
+    throw new Error("Archive RPC returned incomplete audit data. Refresh before any further changes.");
+  }
+  myRev = result.rev;
+  db.hydrateAll(result.data);
+  setSyncState({ status: "ready", message: "Audited Tour archive change saved.", source: "masters-tour-archive" });
+  const destinations = await import("@/lib/destinations-remote");
+  await destinations.pullDestinations();
+  return { updatedCount: result.updated_count, auditId: result.audit_id };
+}
+
 function schedulePush(next: DB) {
   if (!ready) return;
   pending = next;

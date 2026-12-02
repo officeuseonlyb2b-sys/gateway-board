@@ -62,7 +62,7 @@ function EntrancesPage() {
 
   const rows: Row[] = useMemo(() => {
     const tours = data.destination_tours
-      .filter((t) => t.city_id === selectedId)
+      .filter((t) => t.city_id === selectedId && !t.archived_at)
       .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
     return tours.map((tour) => ({
       tour,
@@ -86,7 +86,7 @@ function EntrancesPage() {
   const deleteDisabledReason = !access.canManageCostingMasters ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : "VITE_ENABLE_COSTING_MASTER_BULK_DELETE is not enabled in this build.";
 
   const tourCount = (cityId: string) =>
-    data.destination_tours.filter((t) => t.city_id === cityId).length;
+    data.destination_tours.filter((t) => t.city_id === cityId && !t.archived_at).length;
 
   const selectedCity = cities.find((c) => c.id === selectedId);
 
