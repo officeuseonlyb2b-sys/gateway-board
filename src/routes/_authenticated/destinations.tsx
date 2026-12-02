@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/table";
 import { notify } from "@/lib/notify";
 import { destinationsRemote } from "@/lib/destinations-remote";
-import { bulkDeleteCostingMasterRows, setDestinationToursArchived, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
+import { setDestinationToursArchived, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
 import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 import { useAccessProfile } from "@/lib/crm/access";
 import { matchesTourSearch, normalizeTourCode, tourCodeOf, tourMasterLabel } from "@/lib/tour-master";
@@ -37,7 +37,6 @@ import { downloadMasterTemplate, exportMasterExcel } from "@/lib/master-excel-tr
 import { useVisibleSelection } from "@/lib/use-visible-selection";
 import { BulkActionsToolbar } from "@/components/BulkActionsToolbar";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
 
 export const Route = createFileRoute("/_authenticated/destinations")({
   head: () => ({ meta: [{ title: "Destinations — MP Tourism Hub" }] }),
@@ -85,8 +84,6 @@ function DestinationsPage() {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [bulkResults, setBulkResults] = useState<DestinationTour[] | null>(null);
   const bulkEditEnabled = import.meta.env.VITE_ENABLE_DESTINATION_BULK_EDIT === "true";
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
   const selectedTours = tours.filter((tour) => selection.selected.has(tour.id));
   const allCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !tour.archived_at);
   const archivedCityTours = data.destination_tours.filter((tour) => tour.city_id === selectedId && !!tour.archived_at);
@@ -100,8 +97,7 @@ function DestinationsPage() {
   const archiveEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE === "true" && isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
   const bulkEditSaveEnabled = !readOnly && bulkEditEnabled && bulkWriteEnvironmentReady;
-  const bulkDeleteEnabled = !readOnly && import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
-  const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ? "VITE_ENABLE_DESTINATION_BULK_DELETE is not enabled in this build." : "A selected tour is missing its current database timestamp; refresh and retry.";
+  const deleteDisabledReason = readOnly ? "Only an active linked Super Admin can remove Tours." : import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true" ? "History-safe Tour Delete is not enabled in this build. An approved database migration and API target are required." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "The API target is not approved.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "Refresh and retry."}` : "Tour timestamps are missing; refresh and retry.";
 
   const tourCount = (cityId: string) =>
     data.destination_tours.filter((t) => t.city_id === cityId && !t.archived_at).length;
@@ -119,9 +115,7 @@ function DestinationsPage() {
   function deleteTour(t: DestinationTour) {
     // Route the row trash action through the same authenticated, audited
     // dependency-checked RPC as Delete Selected. Never issue a direct REST DELETE.
-    selection.clear();
-    selection.toggle(t.id);
-    setBulkDeleteOpen(true);
+    openArchiveDialog([t], false);
   }
 
   function openBulkEditor() {
@@ -179,7 +173,7 @@ function DestinationsPage() {
   }
 
   function openArchiveDialog(targets: DestinationTour[], restore: boolean) {
-    if (!archiveEnabled || !targets.length) return;
+    if (!targets.length) return;
     if (targets.length > 200) {
       toast.error("Select no more than 200 tours per archive operation.");
       return;
@@ -192,7 +186,7 @@ function DestinationsPage() {
   }
 
   async function submitArchive() {
-    const confirmation = archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS";
+    const confirmation = archiveRestore ? "RESTORE TOURS" : "DELETE TOURS";
     if (archiveConfirmation !== confirmation) {
       toast.error("Type the exact confirmation to continue.");
       return;
@@ -210,7 +204,7 @@ function DestinationsPage() {
         reason: archiveRestore ? "" : archiveReason.trim(),
         restore: archiveRestore,
       });
-      toast.success(`${result.updatedCount} Tours ${archiveRestore ? "restored" : "archived"}. Audit #${result.auditId}`);
+      toast.success(`${result.updatedCount} Tour(s) ${archiveRestore ? "restored" : "removed from active lists"}. Historical records retained. Audit #${result.auditId}`);
       setArchiveDialogOpen(false);
       selection.clear();
     } catch (error) {
@@ -352,13 +346,8 @@ function DestinationsPage() {
                   </Button>
                 )}
                 {!readOnly && !showArchivedTours && (
-                  <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={allCityTours.length === 0}>
+                  <Button size="sm" variant="outline" onClick={() => openArchiveDialog(allCityTours, false)} disabled={allCityTours.length === 0}>
                     Delete All Tours in {selectedCity.name}
-                  </Button>
-                )}
-                {archiveEnabled && !showArchivedTours && (
-                  <Button size="sm" variant="outline" disabled={!allCityTours.length || allCityTours.length > 200} onClick={() => openArchiveDialog(allCityTours, false)}>
-                    Archive All Active Tours
                   </Button>
                 )}
               </div>
@@ -383,8 +372,8 @@ function DestinationsPage() {
               ) : (
                 <>
                 {!showArchivedTours && <div className="px-5 pt-3">
-                  <BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={openBulkEditor} onDelete={() => setBulkDeleteOpen(true)} editDisabled={readOnly} editDisabledReason="Your role cannot edit destination masters" />
-                  {archiveEnabled && selectedTours.length > 0 && <Button className="mt-2" size="sm" variant="outline" onClick={() => openArchiveDialog(selectedTours, false)}>Archive Selected ({selectedTours.length})</Button>}
+                  <BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={openBulkEditor} onDelete={() => openArchiveDialog(selectedTours, false)} editDisabled={readOnly} editDisabledReason="Your role cannot edit destination masters" />
+
                 </div>}
                 <Table>
                   <TableHeader>
@@ -604,82 +593,29 @@ function DestinationsPage() {
       <Dialog open={archiveDialogOpen} onOpenChange={(open) => { if (!archiveBusy) setArchiveDialogOpen(open); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{archiveRestore ? "Restore" : "Archive"} {archiveTargets.length} Tour(s)</DialogTitle>
+            <DialogTitle>{archiveRestore ? "Restore" : "Delete"} {archiveTargets.length} Tour(s)</DialogTitle>
             <DialogDescription>
               {archiveRestore
                 ? "Restore these Tours to the active catalogue. Historical Tour Codes and linked records are preserved."
-                : "Archived Tours disappear from active Destinations, Entrance Fees and Guides. IDs, quotation references, fee and guide records remain stored. No deletion occurs."}
+                : "Delete removes Tours from active Destinations, Entrance Fees and Guides. Historical Tour Codes, quotations, and related records remain stored. This is not permanent erasure."}
             </DialogDescription>
           </DialogHeader>
+          {!archiveEnabled && <p role="alert" className="text-sm text-destructive">{deleteDisabledReason}</p>}
           <div className="space-y-3">
             <div className="text-sm max-h-32 overflow-auto border rounded p-2">
               {archiveTargets.map((tour) => <div key={tour.id}>{tourCodeOf(tour)} — {tour.title}</div>)}
             </div>
-            {!archiveRestore && <div className="space-y-1"><Label>Archive reason (required)</Label><Textarea value={archiveReason} maxLength={500} onChange={(event) => setArchiveReason(event.target.value)} placeholder="Reason for archival" /></div>}
-            <div className="space-y-1"><Label>Type {archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS"} to confirm</Label><Input value={archiveConfirmation} onChange={(event) => setArchiveConfirmation(event.target.value)} /></div>
+            {!archiveRestore && <div className="space-y-1"><Label>Delete reason (required)</Label><Textarea value={archiveReason} maxLength={500} onChange={(event) => setArchiveReason(event.target.value)} placeholder="Reason for removing from active master" /></div>}
+            <div className="space-y-1"><Label>Type {archiveRestore ? "RESTORE TOURS" : "DELETE TOURS"} to confirm</Label><Input value={archiveConfirmation} onChange={(event) => setArchiveConfirmation(event.target.value)} /></div>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setArchiveDialogOpen(false)} disabled={archiveBusy}>Cancel</Button>
-            <Button onClick={submitArchive} disabled={archiveBusy || archiveTargets.length===0 || archiveTargets.some((tour)=>!tour.updated_at) || archiveConfirmation !== (archiveRestore ? "RESTORE TOURS" : "ARCHIVE TOURS") || (!archiveRestore && !archiveReason.trim())}>
-              {archiveBusy ? "Saving…" : archiveRestore ? "Confirm Restore" : "Confirm Archive"}
+            <Button onClick={submitArchive} disabled={!archiveEnabled || archiveBusy || archiveTargets.length===0 || archiveTargets.some((tour)=>!tour.updated_at) || archiveConfirmation !== (archiveRestore ? "RESTORE TOURS" : "DELETE TOURS") || (!archiveRestore && !archiveReason.trim())}>
+              {archiveBusy ? "Saving…" : archiveRestore ? "Confirm Restore" : "Confirm Delete"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      <MasterBulkDeletePreviewDialog
-        open={bulkDeleteOpen}
-        onOpenChange={setBulkDeleteOpen}
-        title="Destinations & Tours"
-        records={selectedTours.map((tour) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
-        dependencyPreview={[
-          `${data.entrance_sites.filter((site) => selectedTours.some((tour) => tour.id === site.tour_id)).length} linked entrance-fee record(s) would be affected.`,
-          `${data.guides.filter((guide) => selectedTours.some((tour) => tour.id === guide.tour_id)).length} linked guide-pricing record(s) would be affected.`,
-          "The database checks quotation versions, itinerary routing, Portal snapshots, and Tour Code history again before allowing deletion.",
-        ]}
-        confirmationText={`DELETE TOURS (${selectedTours.length})`}
-        deleteEnabled={bulkDeleteEnabled && selectedTours.length > 0 && selectedTours.every((tour) => !!tour.updated_at)}
-        deleteDisabledReason={deleteDisabledReason}
-        onConfirm={async () => {
-          const result = await bulkDeleteCostingMasterRows({
-            collection: "destination_tours",
-            ids: selectedTours.map((tour) => tour.id),
-            scopeDestinationId: selectedId,
-            deleteAll: false,
-            confirmation: `DELETE TOURS (${selectedTours.length})`,
-            expectedUpdatedAt: Object.fromEntries(selectedTours.map((tour) => [tour.id, tour.updated_at!])),
-          });
-          selection.clear();
-          return result;
-        }}
-      />
-      <MasterBulkDeletePreviewDialog
-        open={bulkDeleteAllOpen}
-        onOpenChange={setBulkDeleteAllOpen}
-        title={`All Tours in ${selectedCity?.name ?? "selected destination"}`}
-        records={allCityTours.map((tour) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
-        dependencyPreview={[
-          `${data.entrance_sites.filter((site) => allCityTours.some((tour) => tour.id === site.tour_id)).length} linked entrance-fee row(s) and ${data.guides.filter((guide) => allCityTours.some((tour) => tour.id === guide.tour_id)).length} linked guide row(s) are included in the audited backup.`,
-          "The server blocks the whole operation if any selected Tour Code is referenced by a quotation, itinerary, routing registry, Portal snapshot, or Tour Code history.",
-        ]}
-        isDeleteAll
-        confirmationText={`DELETE ALL TOURS — ${selectedCity?.name ?? ""}`}
-        deleteEnabled={bulkDeleteEnabled && allCityTours.length > 0 && allCityTours.every((tour) => !!tour.updated_at)}
-        deleteDisabledReason={deleteDisabledReason}
-        onConfirm={async () => {
-          const confirmation = `DELETE ALL TOURS — ${selectedCity?.name ?? ""}`;
-          const result = await bulkDeleteCostingMasterRows({
-            collection: "destination_tours",
-            ids: [],
-            scopeDestinationId: selectedId,
-            deleteAll: true,
-            confirmation,
-            expectedUpdatedAt: Object.fromEntries(allCityTours.map((tour) => [tour.id, tour.updated_at!])),
-          });
-          selection.clear();
-          return result;
-        }}
-      />
 
       <CityDialog
         open={cityOpen}
