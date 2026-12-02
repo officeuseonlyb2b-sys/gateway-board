@@ -113,8 +113,8 @@ function DestinationsPage() {
     }
   }
   function deleteTour(t: DestinationTour) {
-    // Route the row trash action through the same authenticated, audited
-    // dependency-checked RPC as Delete Selected. Never issue a direct REST DELETE.
+    // Remove from active masters with an audited reversible status change.
+    // Never issue a direct REST DELETE that breaks Tour Code history.
     openArchiveDialog([t], false);
   }
 
@@ -175,7 +175,7 @@ function DestinationsPage() {
   function openArchiveDialog(targets: DestinationTour[], restore: boolean) {
     if (!targets.length) return;
     if (targets.length > 200) {
-      toast.error("Select no more than 200 tours per archive operation.");
+      toast.error("Select no more than 200 tours per Delete operation.");
       return;
     }
     setArchiveTargets(targets);
@@ -192,7 +192,7 @@ function DestinationsPage() {
       return;
     }
     if (!archiveRestore && !archiveReason.trim()) {
-      toast.error("An archive reason is required.");
+      toast.error("A Delete reason is required.");
       return;
     }
     setArchiveBusy(true);
