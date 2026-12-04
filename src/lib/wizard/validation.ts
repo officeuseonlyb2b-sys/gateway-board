@@ -653,7 +653,7 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
       ? draft.scenarios.filter(
           (scenario) => !requiresAccommodation || included.has(scenario.option_key),
         )
-      : scenarioOptions.flatMap((option) => {
+      : scenarioOptions.flatMap<CostScenario>((option) => {
           if (draft.transport_options?.length) {
             return draft.transport_options.map((transport) => ({
               id: `auto-${option.key}-${transport.id}`,

@@ -4,6 +4,7 @@ import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { inr } from "@/lib/format";
 import { useDB } from "@/lib/mock-store";
+import { tourMasterLabel } from "@/lib/tour-master";
 import { effectivePaxForPricing, parsePaxRange } from "@/lib/wizard/calc";
 import { applyLandCommercials } from "@/lib/wizard/land-pricing";
 import {
@@ -87,7 +88,10 @@ export function Step12({ draft, set }: StepProps) {
       site,
       line: selectedLine(site.id, route.day),
       city: db.destination_cities.find((city) => city.id === site.city_id)?.name || "—",
-      tour: db.destination_tours.find((tour) => tour.id === site.tour_id)?.title || site.site_name,
+      tour: (() => {
+        const tour = db.destination_tours.find((item) => item.id === site.tour_id);
+        return tour ? tourMasterLabel(tour) : site.site_name;
+      })(),
     }));
     return {
       route,

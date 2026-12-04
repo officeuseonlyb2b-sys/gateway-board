@@ -12,6 +12,7 @@ import type { GuideLine, QuoteDraft } from "@/lib/wizard/types";
 import {
   guideRawRateForPax,
   guideSelectionStatusForPax,
+  type GuidePaxSlabKey,
   type GuideSelectionStatus,
 } from "@/lib/wizard/guide-pricing";
 

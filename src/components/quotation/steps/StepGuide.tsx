@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { findTourByCode, tourMasterLabel } from "@/lib/tour-master";
 import {
   useDB,
   guideConfiguredLanguages,
@@ -283,23 +284,28 @@ export function Step13({ draft, set }: StepProps) {
     const context = landDayContext(draft, route, db);
     const selectedTitleMap = route.tours_selected_by_city ?? {};
     const selectedIdMap = route.tour_ids_by_city ?? {};
+    const selectedCodeMap = route.tour_codes_by_city ?? {};
     const selectionCityKeys = [
       ...new Set([
         ...Object.keys(selectedTitleMap),
         ...Object.keys(selectedIdMap),
+        ...Object.keys(selectedCodeMap),
         ...Object.keys(route.tour_titles_by_city ?? {}),
       ]),
     ];
-    const routingSelections = selectionCityKeys.flatMap((cityKey) => {
+    const routingSelections: Array<{ cityKey: string; title: string; tourId: string | undefined }> = selectionCityKeys.flatMap((cityKey) => {
       const titles = [...(selectedTitleMap[cityKey] ?? [])];
       const legacyTitle = route.tour_titles_by_city?.[cityKey];
       if (legacyTitle && !titles.includes(legacyTitle)) titles.push(legacyTitle);
       const ids = selectedIdMap[cityKey] ?? [];
-      return Array.from({ length: Math.max(titles.length, ids.length) }, (_, index) => {
+      const codes = selectedCodeMap[cityKey] ?? [];
+      return Array.from({ length: Math.max(titles.length, ids.length, codes.length) }, (_, index) => {
         const tourId = ids[index];
+        const tourCode = codes[index];
+        const resolvedByCode = findTourByCode(db.destination_tours, tourCode);
         const title =
-          titles[index] ?? db.destination_tours.find((tour) => tour.id === tourId)?.title ?? "";
-        return { cityKey, title, tourId };
+          titles[index] ?? resolvedByCode?.title ?? db.destination_tours.find((tour) => tour.id === tourId)?.title ?? "";
+        return { cityKey, title, tourId: tourId ?? resolvedByCode?.id };
       }).filter(({ title }) => Boolean(title));
     });
     if (route.tour_title && !routingSelections.some(({ title }) => title === route.tour_title)) {
@@ -334,7 +340,7 @@ export function Step13({ draft, set }: StepProps) {
         matchingGuide ??
         ({
           id: `routing-tour-unconfigured::${route.day}::${key}`,
-          name: selection.title,
+          name: destinationTour ? tourMasterLabel(destinationTour) : selection.title,
           guide_type: "Hindi Guide - Local",
           destination: city,
           city,
@@ -813,15 +819,17 @@ export function Step13({ draft, set }: StepProps) {
     status: GuideSelectionStatus,
     pax: number,
   ) => {
+    const guide = db.guides.find((item) => item.id === row.guideId);
+    if (!guide) return;
     let guides = [...draft.guides];
     const matching = selectedGuideLine(row.guideId, row.day, row.language);
     const savedPaxRates = [
-      { from_pax: 1, to_pax: 5, rate: guideMasterRatePax(row.guide, row.language, 1) },
-      { from_pax: 6, to_pax: 14, rate: guideMasterRatePax(row.guide, row.language, 6) },
+      { from_pax: 1, to_pax: 5, rate: guideMasterRatePax(guide, row.language, 1) },
+      { from_pax: 6, to_pax: 14, rate: guideMasterRatePax(guide, row.language, 6) },
       {
         from_pax: 15,
         to_pax: Number.MAX_SAFE_INTEGER,
-        rate: guideMasterRatePax(row.guide, row.language, 15),
+        rate: guideMasterRatePax(guide, row.language, 15),
       },
     ].filter((rate) => rate.rate > 0);
     if (matching) {
@@ -837,7 +845,7 @@ export function Step13({ draft, set }: StepProps) {
         guide_id: row.guideId,
         days: 1,
         guides: 1,
-        rate: guideMasterRatePax(row.guide, row.language, pax),
+        rate: guideMasterRatePax(guide, row.language, pax),
         pax_ranges: savedPaxRates,
         language: row.language,
         inclusion_status: status,
@@ -1636,7 +1644,7 @@ export function Step13({ draft, set }: StepProps) {
               </section>
             );
           })}
-          {showLegacySlabCards &&
+          {showLegacyGuideDisplays &&
             guideSectionData.map(({ language, tiers }) => (
               <section key={language} className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border bg-muted/20 p-3">
@@ -2005,7 +2013,7 @@ export function Step13({ draft, set }: StepProps) {
                           )
                         }
                         onChange={() =>
-                          setAllForLanguage(language, !allLanguageRatesSelected(language))
+                          setAllForLanguage(language, allLanguageRatesSelected(language) ? "optional" : "included")
                         }
                         aria-label={`Select All ${languageLabel(language)}`}
                       />
