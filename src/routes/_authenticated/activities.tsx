@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import { Plus, Pencil, Trash2, Compass, MapPin, Users, Globe } from "lucide-react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Plus, Pencil, Trash2, Compass, MapPin, Users, Globe, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   db, useDB,
@@ -19,6 +19,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inr } from "@/lib/format";
 import { notify } from "@/lib/notify";
+import { MasterExcelDialog } from "@/components/MasterExcelDialog";
+import { downloadMasterTemplate, exportMasterExcel } from "@/lib/master-excel-transfer";
+import { useVisibleSelection } from "@/lib/use-visible-selection";
+import { BulkActionsToolbar } from "@/components/BulkActionsToolbar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { MasterBulkEditDialog, type MasterBulkEditField } from "@/components/MasterBulkEditDialog";
+import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
+import { useAccessProfile } from "@/lib/crm/access";
+import { bulkDeleteCostingMasterRows, bulkEditCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
+import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 export const Route = createFileRoute("/_authenticated/activities")({
   head: () => ({ meta: [{ title: "Activity & Experience — MP Tourism Hub" }] }),
@@ -30,14 +40,28 @@ const uid = () =>
     ? crypto.randomUUID()
     : Math.random().toString(36).slice(2);
 
+const ACTIVITY_BULK_FIELDS: MasterBulkEditField[] = [
+  { key: "activity_name", label: "Activity name", type: "text", initialValue: "" },
+  { key: "description", label: "Description", type: "textarea", initialValue: "" },
+  { key: "indian_price", label: "Indian flat price", type: "number", initialValue: 0 },
+  { key: "foreign_price", label: "Foreign flat price", type: "number", initialValue: 0 },
+  { key: "student_price", label: "Student flat price", type: "number", initialValue: 0 },
+  { key: "price", label: "Legacy/base flat price", type: "number", initialValue: 0 },
+  { key: "is_active", label: "Status", type: "boolean", initialValue: true },
+];
+
 function ActivitiesPage() {
+  const access = useAccessProfile();
   const data = useDB();
   // Cities come from Destinations master (shared).
   const destinations = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState("");
+  const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedId && destinations.length) setSelectedId(destinations[0].id);
@@ -51,11 +75,22 @@ function ActivitiesPage() {
 
   const [actOpen, setActOpen] = useState(false);
   const [editingAct, setEditingAct] = useState<Activity | null>(null);
+  const selection = useVisibleSelection(activities.map((activity) => activity.id));
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  // Single-record Delete must use the same audited server RPC as Bulk Delete.
+  const [singleDeleteTarget, setSingleDeleteTarget] = useState<Activity | null>(null);
+  const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
+  const selectedActivities = activities.filter((activity) => selection.selected.has(activity.id));
+  const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
+  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
+  const bulkEditEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_EDIT === "true" && bulkWriteEnvironmentReady;
+  const bulkDeleteEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
+  const deleteDisabledReason = !access.canManageCostingMasters ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : "VITE_ENABLE_COSTING_MASTER_BULK_DELETE is not enabled in this build.";
 
   function actCount(id: string) { return data.activities.filter((a) => a.destination_id === id).length; }
   function deleteAct(a: Activity) {
-    if (!confirm(`Delete "${a.activity_name}"?`)) return;
-    db.deleteActivity(a.id); toast.success("Activity deleted.");
+    setSingleDeleteTarget(a);
   }
 
   function slabsSummary(a: Activity): string {
@@ -82,13 +117,13 @@ function ActivitiesPage() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div>
         <h1 className="text-2xl font-bold tracking-tight">Activity &amp; Experience</h1>
         <p className="text-sm text-muted-foreground mt-1">
           Manage destination-wise activities with separate Indian and Foreign tourist pricing. Cities are shared from{" "}
           <Link to="/destinations" className="text-primary underline underline-offset-2">Destinations</Link>.
         </p>
-      </div>
+      </div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setExcelOpen(true)}><Upload className="mr-1 h-4 w-4" />Import Excel</Button><Button variant="outline" size="sm" onClick={() => downloadMasterTemplate("activities")}>Template</Button><Button size="sm" onClick={() => exportMasterExcel("activities")}><Download className="mr-1 h-4 w-4" />Export Excel</Button></div></div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <Card className="p-4 lg:col-span-1 h-fit">
@@ -150,6 +185,11 @@ function ActivitiesPage() {
                 <Button size="sm" onClick={() => { setEditingAct(null); setActOpen(true); }}>
                   <Plus className="h-4 w-4 mr-1.5" /> Add Activity
                 </Button>
+                {access.canManageCostingMasters && (
+                  <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={activities.length === 0}>
+                    Delete All Activities in {destinations.find((city) => city.id === selectedId)?.name ?? "Destination"}
+                  </Button>
+                )}
               </div>
               {activities.length === 0 ? (
                 <div className="p-12 text-center">
@@ -159,9 +199,11 @@ function ActivitiesPage() {
                   </Button>
                 </div>
               ) : (
+                <><div className="px-5 pt-3"><BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={() => setBulkEditOpen(true)} onDelete={() => setBulkDeleteOpen(true)} editDisabled={!access.canManageCostingMasters} editDisabledReason="Only a Super Admin can edit costing masters" /></div>
                 <Table>
                   <TableHeader>
                     <TableRow>
+                      <TableHead className="w-10"><Checkbox aria-label="Select all visible activities" checked={selection.all} onCheckedChange={selection.toggleAll} /></TableHead>
                       <TableHead>Activity Name</TableHead>
                       <TableHead>Pricing Type</TableHead>
                       <TableHead>Indian Price</TableHead>
@@ -174,6 +216,7 @@ function ActivitiesPage() {
                   <TableBody>
                     {activities.map((a) => (
                       <TableRow key={a.id}>
+                        <TableCell><Checkbox aria-label={`Select ${a.activity_name}`} checked={selection.selected.has(a.id)} onCheckedChange={() => selection.toggle(a.id)} /></TableCell>
                         <TableCell className="font-medium">{a.activity_name}</TableCell>
                         <TableCell className="text-xs">
                           {a.slab_pricing_type === "slab" ? "Slab / Total" : "Per Person"}
@@ -208,7 +251,7 @@ function ActivitiesPage() {
                           <Button variant="ghost" size="icon" onClick={() => { setEditingAct(a); setActOpen(true); }}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" onClick={() => deleteAct(a)}>
+                          <Button variant="ghost" size="icon" onClick={() => deleteAct(a)} disabled={!access.canManageCostingMasters} title={access.canManageCostingMasters ? "Delete activity (audited)" : "Only an active linked Super Admin can delete activities"}>
                             <Trash2 className="h-4 w-4 text-destructive" />
                           </Button>
                         </TableCell>
@@ -216,6 +259,7 @@ function ActivitiesPage() {
                     ))}
                   </TableBody>
                 </Table>
+                </>
               )}
             </>
           )}
@@ -223,6 +267,118 @@ function ActivitiesPage() {
       </div>
 
       <ActDialog open={actOpen} onOpenChange={setActOpen} editing={editingAct} destId={selectedId} />
+      <MasterBulkEditDialog
+        open={bulkEditOpen}
+        onOpenChange={setBulkEditOpen}
+        title="Bulk Edit Activities & Experiences"
+        description="Choose fields to apply to every selected activity. Flat-price edits are blocked if any selected activity uses pricing slabs."
+        rows={selectedActivities.map((activity) => ({
+          id: activity.id,
+          label: activity.activity_name,
+          values: {
+            activity_name: activity.activity_name,
+            description: activity.description ?? "",
+            indian_price: activity.indian_price ?? 0,
+            foreign_price: activity.foreign_price ?? 0,
+            student_price: activity.student_price ?? 0,
+            price: activity.price ?? 0,
+            is_active: activity.is_active,
+            has_slabs: (activity.pricing_slabs?.length ?? 0) > 0,
+          },
+        }))}
+        fields={ACTIVITY_BULK_FIELDS}
+        saveEnabled={bulkEditEnabled}
+        saveDisabledReason="The Super Admin-only bulk RPC is isolated-tested, but staging/live writes remain disabled until this environment is verified."
+        getSaveBlockReason={(selectedFields) => {
+          const flatPriceFields = ["indian_price", "foreign_price", "student_price", "price"];
+          if (selectedFields.some((field) => flatPriceFields.includes(field)) && selectedActivities.some((activity) => (activity.pricing_slabs?.length ?? 0) > 0)) {
+            return "Flat-price changes are blocked because at least one selected activity uses pricing slabs. Select only flat-priced activities or edit them individually.";
+          }
+          return undefined;
+        }}
+        onApply={async (ids, patch) => {
+          const result = await bulkEditCostingMasterRows("activities", ids, patch);
+          toast.success(`Activities updated for ${result.updatedCount} selected record(s).`);
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={singleDeleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setSingleDeleteTarget(null); }}
+        title="Delete Activity & Experience"
+        records={singleDeleteTarget ? [{ id: singleDeleteTarget.id, label: singleDeleteTarget.activity_name }] : []}
+        dependencyPreview={[
+          "This operation checks linked quotations, routing, reviews and published Portal snapshots before deleting.",
+          "An audit record and pre-delete backup are committed in the same database transaction.",
+        ]}
+        confirmationText="DELETE ACTIVITIES (1)"
+        deleteEnabled={bulkDeleteEnabled && !!singleDeleteTarget && singleDeleteTarget.destination_id === selectedId}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          if (!singleDeleteTarget || singleDeleteTarget.destination_id !== selectedId) {
+            throw new Error("The selected activity or destination changed. Close and retry.");
+          }
+          return await bulkDeleteCostingMasterRows({
+            collection: "activities",
+            ids: [singleDeleteTarget.id],
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation: "DELETE ACTIVITIES (1)",
+          });
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        title="Activities & Experiences"
+        records={selectedActivities.map((activity) => ({ id: activity.id, label: activity.activity_name }))}
+        dependencyPreview={[
+          "The database checks exact Activity IDs in quote versions, standalone review snapshots, routing and published Portal payloads.",
+          "A pre-delete copy of every selected activity is stored in the Super Admin audit table before mutation.",
+        ]}
+        confirmationText={`DELETE ACTIVITIES (${selectedActivities.length})`}
+        deleteEnabled={bulkDeleteEnabled && selectedActivities.length > 0}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          const confirmation = `DELETE ACTIVITIES (${selectedActivities.length})`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "activities",
+            ids: selectedActivities.map((activity) => activity.id),
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteAllOpen}
+        onOpenChange={setBulkDeleteAllOpen}
+        title={`All Activities in ${destinations.find((city) => city.id === selectedId)?.name ?? "selected destination"}`}
+        records={activities.map((activity) => ({ id: activity.id, label: activity.activity_name }))}
+        dependencyPreview={[
+          `${activities.length} activity row(s) in this destination are included in the audited backup.`,
+          "The server rejects the entire scope if any Activity ID occurs in saved quotation, itinerary, review, routing, or Portal JSON.",
+        ]}
+        isDeleteAll
+        confirmationText={`DELETE ALL ACTIVITIES — ${destinations.find((city) => city.id === selectedId)?.name ?? ""}`}
+        deleteEnabled={bulkDeleteEnabled && activities.length > 0}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          const destinationName = destinations.find((city) => city.id === selectedId)?.name ?? "";
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "activities",
+            ids: [],
+            scopeDestinationId: selectedId,
+            deleteAll: true,
+            confirmation: `DELETE ALL ACTIVITIES — ${destinationName}`,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterExcelDialog module="activities" open={excelOpen} onOpenChange={setExcelOpen} />
     </div>
   );
 }

@@ -62,6 +62,7 @@ import {
   type GuideLanguage,
 } from "@/lib/mock-store";
 import { useAuth } from "@/lib/auth-mock";
+import { tourCodeOf } from "@/lib/tour-master";
 import {
   useDraft,
   writeDraft,
@@ -172,6 +173,7 @@ import { Step12 } from "@/components/quotation/steps/StepEntrances";
 import { Step13 } from "@/components/quotation/steps/StepGuide";
 import { Step14 } from "@/components/quotation/steps/StepMisc";
 import { Step15 } from "@/components/quotation/steps/StepHotels";
+import { LandApprovedPreview } from "@/components/quotation/LandApprovedPreview";
 import { Step16 } from "@/components/quotation/steps/StepCosting";
 import { CustomerQuotationPreview } from "@/components/quotation/CustomerQuotationPreview";
 import { DynamicAccommodationDiagnostic } from "@/components/quotation/DynamicAccommodationDiagnostic";
@@ -996,6 +998,24 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
       );
       await setItineraryCloudSyncStatus(result.itinerary.id, "Local Saved");
       try {
+        writeDraft(result.draft);
+        const persistedDraftId = persistToDrafts(result.draft, {
+          silent: true,
+          id: sourceQuotationId,
+          name: result.program.name,
+        });
+        const persistedDraft = getDraft(persistedDraftId);
+        if (
+          persistedDraft?.wizard_state.customized_routing_saved !== true ||
+          persistedDraft.wizard_state.program_id !== result.program.id
+        ) {
+          throw new Error("The quotation’s saved Programme association could not be verified.");
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Local quotation linkage could not be verified.";
+        throw new Error(`Local Saved · Quotation association failed; CRM Cloud sync was not attempted: ${message}`);
+      }
+      try {
         await syncRoutingToCloud(result.itinerary);
         await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced");
       } catch (error) {
@@ -1003,20 +1023,10 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         // until the authenticated CRM Cloud readback has succeeded.
         const message = error instanceof Error ? error.message : "CRM Cloud did not confirm the routing.";
         await setItineraryCloudSyncStatus(result.itinerary.id, "Sync Failed", message);
-        throw new Error(`Local Saved · Sync Failed: ${message}`);
-      }
-      writeDraft(result.draft);
-      const persistedDraftId = persistToDrafts(result.draft, {
-        silent: true,
-        id: sourceQuotationId,
-        name: result.program.name,
-      });
-      const persistedDraft = getDraft(persistedDraftId);
-      if (
-        persistedDraft?.wizard_state.customized_routing_saved !== true ||
-        persistedDraft.wizard_state.program_id !== result.program.id
-      ) {
-        throw new Error("The quotation’s saved Programme association could not be verified.");
+        const syncFailure = new Error(`Local Saved · Sync Failed: ${message}`) as Error & { status?: number };
+        const status = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
+        if (typeof status === "number") syncFailure.status = status;
+        throw syncFailure;
       }
       toast.success(`Routing saved to Itinerary Master: ${result.program.name} · ${result.program.code}.`);
     } catch (error) {
@@ -1956,6 +1966,7 @@ export function StepContent({
         </div>
       </div>
       {inner}
+      {step === 7 && <LandApprovedPreview draft={draft} />}
     </div>
   );
 }
@@ -3585,13 +3596,16 @@ export function CustomizedRoutingEditor({
                           if (!destCity) return [] as Array<{ id: string; title: string }>;
                           return [...d.destination_tours]
                             .filter((tour) => tour.city_id === destCity.id)
-                            .sort((a, b) => a.title.localeCompare(b.title));
+                            .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
                         };
                         const selectedMap = r.tours_selected_by_city || {};
                         const selectedIdMap = r.tour_ids_by_city || {};
-                        const toggle = (cid: string, tour: { id: string; title: string }) => {
+                        const selectedCodeMap = r.tour_codes_by_city || {};
+                        const toggle = (cid: string, tour: { id: string; title: string; tour_code?: string }) => {
                           const list = selectedMap[cid] || [];
                           const idList = selectedIdMap[cid] || [];
+                          const codeList = selectedCodeMap[cid] || [];
+                          const code = tourCodeOf(tour);
                           const isSelected = list.includes(tour.title) || idList.includes(tour.id);
                           const next = isSelected
                             ? list.filter((title) => title !== tour.title)
@@ -3599,9 +3613,13 @@ export function CustomizedRoutingEditor({
                           const nextIds = isSelected
                             ? idList.filter((id) => id !== tour.id)
                             : [...idList, tour.id];
+                          const nextCodes = isSelected
+                            ? codeList.filter((value) => value !== code)
+                            : [...codeList, code];
                           updateRow(i, {
                             tours_selected_by_city: { ...selectedMap, [cid]: next },
                             tour_ids_by_city: { ...selectedIdMap, [cid]: nextIds },
+                            tour_codes_by_city: { ...selectedCodeMap, [cid]: nextCodes },
                           });
                         };
                         if (allIds.length === 0) {

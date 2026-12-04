@@ -257,6 +257,18 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
           );
           return;
         }
+        const accommodationDate = accommodationNightDate(draft, day, draft.routing.indexOf(day));
+        if (accommodationDate && hotel.blackout_ranges?.some((range) => range.from <= accommodationDate && accommodationDate <= range.to)) {
+          issues.push(
+            issue(
+              `BROCHURE_HOTEL_BLACKOUT_${option.key}_${day.day}`,
+              "blocker",
+              "Accommodation",
+              `Option ${option.key}, Day ${day.day} (${hotel.name}): the hotel is blacked out on ${accommodationDate}. Select an available hotel; Brochure pricing cannot bypass a blackout.`,
+            ),
+          );
+          return;
+        }
         const resolution = draft.has_dates === false
           ? undefined
           : brochureRateForNight(

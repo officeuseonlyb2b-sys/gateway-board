@@ -305,6 +305,31 @@ try {
   assert.equal(programsStore.getPrograms().length, beforePrograms.length, "Repeated explicit saves do not rewrite the legacy Programme cache.");
   assert.equal((await store.listItineraries()).length, beforeItineraries.length + 1, "Repeated explicit saves do not duplicate Itineraries.");
 
+  const staleLegacyProgramme = { ...savedRouting.program, routing: [], status: "Archived" };
+  assert.deepEqual(
+    routingSave.customizedRoutingSaveErrors(customDraft, routeCities, [staleLegacyProgramme]),
+    [],
+    "An archived/stale legacy Programme cache row does not block a new routing form before durable state is checked.",
+  );
+  const metadataOnlyRetry = await routingSave.saveCustomizedRoutingToItineraryMaster(
+    { ...customDraft, categories: ["Changed presentation category"], travel_modes: ["Road"] },
+    routeCities,
+    "Test User",
+    "QUOTE-DRAFT-AGRA-1",
+  );
+  assert.equal(metadataOnlyRetry.itinerary.id, savedRouting.itinerary.id, "The same Programme code and route associates idempotently despite irrelevant metadata changes.");
+  await assert.rejects(
+    () => routingSave.saveCustomizedRoutingToItineraryMaster(
+      { ...customDraft, routing: [...customDraft.routing.slice(0, 2), { ...customDraft.routing[2], to_city: "Agra", to_city_id: "route-agra", to_city_ids: ["route-agra"] }, ...customDraft.routing.slice(3)] },
+      routeCities,
+      "Test User",
+      "QUOTE-DRAFT-AGRA-2",
+    ),
+    /Active Programme conflict.*different saved route/i,
+    "An active canonical Programme code cannot be repurposed for a different route.",
+  );
+  assert.equal((await store.listItineraries()).length, beforeItineraries.length + 1, "A rejected active conflict does not create another Itinerary Master record.");
+
   const existingSelection = { ...customDraft, program_mode: "existing", save_program_as_new: false };
   await assert.rejects(
     () => routingSave.saveCustomizedRoutingToItineraryMaster(existingSelection, routeCities, "Test User", "QUOTE-EXISTING"),
