@@ -188,6 +188,8 @@ export interface MiscLine {
   rate: number;
   unit: string;
   rate_basis?: "per_person" | "fixed_range" | "foc_range";
+  /** The costing selection is authoritative for the consolidated quotation notes. */
+  inclusion_status?: "included" | "optional" | "excluded" | "removed";
   pax_ranges?: PaxRangePrice[]; // Brochure only
   from_routing_days?: number[]; // day numbers that added this via Step 9
 }

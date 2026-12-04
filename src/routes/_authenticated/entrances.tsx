@@ -36,6 +36,14 @@ type Row = {
   tour: DestinationTour;
   site: EntranceSite | undefined;
 };
+/** Legacy Tour creation copied Tour Description into Entrance Notes.
+ * Preserve data, but do not present an identical auto-copied description as a fee note.
+ * A real Entrance-only note remains editable and is stored on entrance_sites.notes. */
+function entranceOnlyNotes(site: EntranceSite | undefined, tour: DestinationTour): string {
+  const note = site?.notes ?? "";
+  const description = tour.description?.trim() ?? "";
+  return description && note.trim() === description ? "" : note;
+}
 
 const ENTRANCE_BULK_FIELDS: MasterBulkEditField[] = [
   { key: "indian_rate", label: "Indian rate (₹/person)", type: "number", initialValue: 0 },
@@ -49,7 +57,9 @@ function EntrancesPage() {
   const access = useAccessProfile();
   const data = useDB();
   const cities = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");
@@ -197,7 +207,7 @@ function EntrancesPage() {
                         <TableCell className="tabular-nums">{r.site?.indian_rate ? inr(r.site.indian_rate) : "—"}</TableCell>
                         <TableCell className="tabular-nums">{r.site?.foreigner_rate ? inr(r.site.foreigner_rate) : "—"}</TableCell>
                         <TableCell className="tabular-nums">{r.site?.student_rate ? inr(r.site.student_rate) : "—"}</TableCell>
-                        <TableCell className="text-muted-foreground text-xs max-w-xs">{r.site?.notes || "—"}</TableCell>
+                        <TableCell className="text-muted-foreground text-xs max-w-xs">{entranceOnlyNotes(r.site, r.tour) || "—"}</TableCell>
                         <TableCell>
                           <Switch
                             checked={r.site?.is_active ?? true}
@@ -234,7 +244,7 @@ function EntrancesPage() {
             indian_rate: site?.indian_rate ?? 0,
             foreigner_rate: site?.foreigner_rate ?? 0,
             student_rate: site?.student_rate ?? 0,
-            notes: site?.notes ?? "",
+            notes: entranceOnlyNotes(site, tour),
             is_active: site?.is_active ?? true,
           },
         }))}
@@ -362,7 +372,7 @@ function PriceDialog({
       setIndianRate(row.site?.indian_rate ?? 0);
       setForeignerRate(row.site?.foreigner_rate ?? 0);
       setStudentRate(row.site?.student_rate ?? 0);
-      setNotes(row.site?.notes ?? "");
+      setNotes(entranceOnlyNotes(row.site, row.tour));
       setActive(row.site?.is_active ?? true);
     }
   }, [row]);
@@ -403,8 +413,8 @@ function PriceDialog({
             </div>
           </div>
           <div>
-            <Label>Notes (optional)</Label>
-            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
+            <Label>Entrance Notes (optional — specific to this fee entry)</Label>
+            <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Entrance-only notes; not Tour Description" rows={2} />
           </div>
           <label className="flex items-center gap-2 text-sm">
             <Switch checked={active} onCheckedChange={setActive} /> Active

@@ -3298,9 +3298,7 @@ export const db = {
       site_name: title,
       indian_rate: 0,
       foreigner_rate: 0,
-      notes:
-        t.description ??
-        "",
+      notes: "",
       is_active: true,
       created_at: now(),
       tour_id: t.id,

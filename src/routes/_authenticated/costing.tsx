@@ -173,6 +173,7 @@ import { Step12 } from "@/components/quotation/steps/StepEntrances";
 import { Step13 } from "@/components/quotation/steps/StepGuide";
 import { Step14 } from "@/components/quotation/steps/StepMisc";
 import { Step15 } from "@/components/quotation/steps/StepHotels";
+import { LandApprovedPreview } from "@/components/quotation/LandApprovedPreview";
 import { Step16 } from "@/components/quotation/steps/StepCosting";
 import { CustomerQuotationPreview } from "@/components/quotation/CustomerQuotationPreview";
 import { DynamicAccommodationDiagnostic } from "@/components/quotation/DynamicAccommodationDiagnostic";
@@ -997,6 +998,24 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
       );
       await setItineraryCloudSyncStatus(result.itinerary.id, "Local Saved");
       try {
+        writeDraft(result.draft);
+        const persistedDraftId = persistToDrafts(result.draft, {
+          silent: true,
+          id: sourceQuotationId,
+          name: result.program.name,
+        });
+        const persistedDraft = getDraft(persistedDraftId);
+        if (
+          persistedDraft?.wizard_state.customized_routing_saved !== true ||
+          persistedDraft.wizard_state.program_id !== result.program.id
+        ) {
+          throw new Error("The quotation’s saved Programme association could not be verified.");
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Local quotation linkage could not be verified.";
+        throw new Error(`Local Saved · Quotation association failed; CRM Cloud sync was not attempted: ${message}`);
+      }
+      try {
         await syncRoutingToCloud(result.itinerary);
         await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced");
       } catch (error) {
@@ -1004,20 +1023,10 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         // until the authenticated CRM Cloud readback has succeeded.
         const message = error instanceof Error ? error.message : "CRM Cloud did not confirm the routing.";
         await setItineraryCloudSyncStatus(result.itinerary.id, "Sync Failed", message);
-        throw new Error(`Local Saved · Sync Failed: ${message}`);
-      }
-      writeDraft(result.draft);
-      const persistedDraftId = persistToDrafts(result.draft, {
-        silent: true,
-        id: sourceQuotationId,
-        name: result.program.name,
-      });
-      const persistedDraft = getDraft(persistedDraftId);
-      if (
-        persistedDraft?.wizard_state.customized_routing_saved !== true ||
-        persistedDraft.wizard_state.program_id !== result.program.id
-      ) {
-        throw new Error("The quotation’s saved Programme association could not be verified.");
+        const syncFailure = new Error(`Local Saved · Sync Failed: ${message}`) as Error & { status?: number };
+        const status = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
+        if (typeof status === "number") syncFailure.status = status;
+        throw syncFailure;
       }
       toast.success(`Routing saved to Itinerary Master: ${result.program.name} · ${result.program.code}.`);
     } catch (error) {
@@ -1957,6 +1966,7 @@ export function StepContent({
         </div>
       </div>
       {inner}
+      {step === 7 && <LandApprovedPreview draft={draft} />}
     </div>
   );
 }
@@ -3670,7 +3680,7 @@ export function CustomizedRoutingEditor({
                                             onCheckedChange={() => toggle(cid, tour)}
                                             className="mt-0.5"
                                           />
-                                          <span className="flex-1"><span className="font-mono">{tourCodeOf(tour)}</span> — {tour.title}</span>
+                                          <span className="flex-1">{tour.title}</span>
                                         </label>
                                       ))
                                     )}
