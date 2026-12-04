@@ -70,11 +70,17 @@ export function brochureRateResolutionMessage(
   resolution: BrochureRateResolution,
 ): string {
   if (resolution.status === "covered") return "";
+  if (resolution.status === "blackout") {
+    return "The selected hotel is blacked out for this accommodation night. Select another hotel; Brochure costing cannot bypass a blackout.";
+  }
   if (resolution.status === "legacy_basis") {
     return "Legacy Full Programme amount is not used for per-night costing. Confirm and change its basis to Per Night in Hotel Master.";
   }
   if (resolution.status === "unverified_pricing_basis") {
     return "The SGL/DBL/TRP/Extra Bed/Child unit basis is unverified. Confirm each field's per-room, per-person, add-on or per-child basis in Hotel Master before costing.";
+  }
+  if (resolution.status === "unverified_season") {
+    return "This legacy Brochure rate has no verified season/category. Confirm its Season / Rate Category in Hotel Master before automatic costing.";
   }
   if (resolution.status === "missing_context") {
     return "Brochure Rate Not Configured or validity context is missing.";

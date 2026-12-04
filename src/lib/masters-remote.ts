@@ -9,6 +9,7 @@
 // a delete, and never a blank overwrite.
 import { supabase } from "@/integrations/supabase/client";
 import { db, onMastersPersist, type DB } from "@/lib/mock-store";
+import { isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 const ROW_ID = "shared";
 
@@ -147,6 +148,161 @@ export async function persistMastersAndWait(next: DB): Promise<void> {
   if (data?.id !== ROW_ID || data.rev !== rev) throw new Error("Supabase did not confirm the Hotel Master recovery revision.");
   myRev = rev;
   setSyncState({ status: "ready", message: "Hotel Master recovery was saved to the shared record.", source: "masters-recovery" });
+}
+
+export type CostingMasterBulkCollection = "entrance_sites" | "guides" | "activities";
+
+export type CostingMasterDeleteCollection = CostingMasterBulkCollection | "destination_tours";
+
+/** Persist selected master changes through the Super-Admin-only atomic RPC. */
+export async function bulkEditCostingMasterRows(
+  collection: CostingMasterBulkCollection,
+  ids: string[],
+  patch: Record<string, unknown>,
+): Promise<{ updatedCount: number; updatedRows: unknown[] }> {
+  if (import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_EDIT !== "true") {
+    throw new Error("Bulk master writes are disabled until this environment and migration are verified.");
+  }
+  if (!isVerifiedBulkMutationTarget()) throw new Error("Bulk edits require a verified isolated target or a staging build whose URL matches its approved target.");
+  if (!ready || readOnlyMode) {
+    throw new Error("The shared costing master is not ready for writes in this session.");
+  }
+  if (syncState.status !== "ready") throw new Error("The shared costing master has not completed synchronization.");
+  if (pending || pushTimer) {
+    throw new Error("A recent master change is still syncing. Wait for sync to finish, then retry.");
+  }
+  if (!myRev) throw new Error("The shared master revision is unavailable. Refresh and retry.");
+
+  const { data, error } = await supabase.rpc("bulk_edit_costing_master_rows", {
+    p_collection: collection,
+    p_ids: ids,
+    p_patch: patch as import("@/integrations/supabase/types").Json,
+    p_expected_rev: myRev,
+  });
+  if (error) {
+    if (error.message.includes("changed since preview")) {
+      throw new Error("Shared master data changed since preview. Refresh and review the latest records.");
+    }
+    throw new Error(error.message);
+  }
+
+  const result = data as {
+    rev?: string;
+    data?: unknown;
+    updated_count?: number;
+    updated_rows?: unknown[];
+  } | null;
+  if (!result?.rev || !isUsable(result.data) || result.updated_count !== ids.length) {
+    throw new Error("The trusted bulk-edit RPC returned an incomplete result. Reload the master data before continuing.");
+  }
+
+  myRev = result.rev;
+  db.hydrateAll(result.data);
+  setSyncState({ status: "ready", message: "Selected master records were saved by the trusted RPC.", source: "masters-bulk-edit" });
+  return { updatedCount: result.updated_count, updatedRows: result.updated_rows ?? [] };
+}
+
+/** Execute an audited, dependency-checked delete through the Super-Admin-only RPC. */
+export async function bulkDeleteCostingMasterRows(input: {
+  collection: CostingMasterDeleteCollection;
+  ids: string[];
+  scopeDestinationId: string;
+  deleteAll: boolean;
+  confirmation: string;
+  expectedUpdatedAt?: Record<string, string>;
+}): Promise<{ deletedCount: number; deletedIds: string[]; backupAuditId: number }> {
+  const flagEnabled = input.collection === "destination_tours"
+    ? import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE === "true"
+    : import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_DELETE === "true";
+  if (!flagEnabled) throw new Error("Bulk deletion is disabled until this target environment is verified and approved.");
+  if (!isVerifiedBulkMutationTarget()) throw new Error("Bulk deletion requires a verified isolated target or a staging build whose URL matches its approved target.");
+  if (!ready || readOnlyMode || syncState.status !== "ready") {
+    throw new Error("The shared costing master is not synchronized and writable in this session.");
+  }
+  if (pending || pushTimer) throw new Error("A recent master change is still syncing. Wait, refresh, then retry.");
+  if (!myRev) throw new Error("The shared master revision is unavailable. Refresh and retry.");
+
+  const { data, error } = await supabase.rpc("bulk_delete_costing_master_rows", {
+    p_collection: input.collection,
+    p_ids: input.deleteAll ? [] : input.ids,
+    p_scope_destination_id: input.scopeDestinationId,
+    p_delete_all: input.deleteAll,
+    p_expected_rev: myRev,
+    p_expected_updated_at: input.expectedUpdatedAt
+      ? input.expectedUpdatedAt as import("@/integrations/supabase/types").Json
+      : null,
+    p_confirmation: input.confirmation,
+  });
+  if (error) {
+    if (error.message.includes("changed since preview")) {
+      throw new Error("Master data changed since preview. Refresh and review the current records.");
+    }
+    throw new Error(error.message);
+  }
+  const result = data as {
+    collection?: string;
+    deleted_count?: number;
+    deleted_ids?: string[];
+    audit_id?: number;
+    rev?: string;
+    data?: unknown;
+  } | null;
+  if (!result?.rev || !isUsable(result.data) || !result.deleted_count || !result.audit_id) {
+    throw new Error("The delete RPC returned an incomplete audit/backup result. Reload the master data before continuing.");
+  }
+
+  myRev = result.rev;
+  db.hydrateAll(result.data);
+  setSyncState({ status: "ready", message: "Selected master records were deleted by the trusted RPC and backed up to audit.", source: "masters-bulk-delete" });
+  if (input.collection === "destination_tours") {
+    const destinations = await import("@/lib/destinations-remote");
+    await destinations.pullDestinations();
+  }
+  return {
+    deletedCount: result.deleted_count,
+    deletedIds: result.deleted_ids ?? [],
+    backupAuditId: result.audit_id,
+  };
+}
+
+/** Audited reversible Tour archive. No linked Fee/Guide/Hotel rows are removed. */
+export async function setDestinationToursArchived(input: {
+  tourIds: string[];
+  scopeDestinationId: string;
+  expectedUpdatedAt: Record<string, string>;
+  reason: string;
+  restore: boolean;
+}): Promise<{ updatedCount: number; auditId: number }> {
+  if (import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true") {
+    throw new Error("Tour archival is disabled until the reviewed database migration is installed.");
+  }
+  if (!isVerifiedBulkMutationTarget()) throw new Error("Tour archival requires an approved, pinned API.");
+  if (!ready || readOnlyMode || syncState.status !== "ready" || !myRev || pending || pushTimer) {
+    throw new Error("Master synchronization is not ready. Refresh and retry.");
+  }
+  if (!input.tourIds.length || input.tourIds.length > 200) {
+    throw new Error("Select between 1 and 200 tours.");
+  }
+
+  const { data, error } = await supabase.rpc("set_destination_tours_archived", {
+    p_ids: input.tourIds,
+    p_scope_destination_id: input.scopeDestinationId,
+    p_expected_rev: myRev,
+    p_expected_updated_at: input.expectedUpdatedAt,
+    p_reason: input.reason,
+    p_restore: input.restore,
+  });
+  if (error) throw new Error(error.message);
+  const result = data as { updated_count?: number; audit_id?: number; rev?: string; data?: unknown } | null;
+  if (!result?.rev || !isUsable(result.data) || result.updated_count !== input.tourIds.length || !result.audit_id) {
+    throw new Error("Archive RPC returned incomplete audit data. Refresh before any further changes.");
+  }
+  myRev = result.rev;
+  db.hydrateAll(result.data);
+  setSyncState({ status: "ready", message: "Audited Tour archive change saved.", source: "masters-tour-archive" });
+  const destinations = await import("@/lib/destinations-remote");
+  await destinations.pullDestinations();
+  return { updatedCount: result.updated_count, auditId: result.audit_id };
 }
 
 function schedulePush(next: DB) {

@@ -77,6 +77,7 @@ import {
 } from "@/lib/wizard/hotel-availability";
 import { getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
 import { defaultsForCategory } from "@/lib/wizard/category-defaults";
+import { buildAccommodationApprovedContent } from "@/lib/wizard/accommodation-approved-content";
 import {
   brochureDepartureRateScenarios,
   brochureRateForNight,
@@ -85,7 +86,7 @@ import {
   brochureAccommodationRoomSummaryRows,
   brochureOccupancyCommercialTotals,
 } from "@/lib/wizard/brochure-accommodation";
-import { brochurePriceBasisLabel } from "@/lib/brochure-hotel-rates";
+import { brochurePriceBasisLabel, brochureSeasonLabel } from "@/lib/brochure-hotel-rates";
 import { brochureRateResolutionMessage, brochureReferenceRatesForHotel } from "@/lib/wizard/brochure-rate-resolution";
 import { QuickAddHotelDialog } from "@/components/QuickAddHotelDialog";
 import { useAuth } from "@/lib/auth-mock";
@@ -550,8 +551,8 @@ export function Step15({ draft, set }: StepProps) {
                                 ? draft.has_dates === false && previewedBrochureScenario
                                   ? `Brochure Rate · Per Night · ${previewedBrochureScenario.validity_from} – ${previewedBrochureScenario.validity_to}`
                                   : referenceRate
-                                    ? `Saved Brochure Rate · Valid ${fmtDateShort(referenceRate.validity_from)} – ${fmtDateShort(referenceRate.validity_to)} · pricing coverage pending`
-                                    : "Hotel-level estimate · Brochure Rate · Per Night"
+                                    ? `Saved Brochure Rate · ${brochureSeasonLabel(referenceRate)} · Valid ${fmtDateShort(referenceRate.validity_from)} – ${fmtDateShort(referenceRate.validity_to)} · pricing coverage pending`
+                                    : `Hotel-level estimate · ${brochureSeasonLabel(displayedRate)} · Brochure Rate · Per Night`
                                 : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                   ? "Rates vary by departure period — see dated scenarios"
                                 : isNight && !selection?.no_hotel
@@ -2968,12 +2969,14 @@ function OptionInclusionsEditor({
   option: HotelOption;
   onChange: (patch: Partial<HotelOption>) => void;
 }) {
+  const accommodationPreviewData = useDB();
   const [newInc, setNewInc] = useState("");
   const [newExc, setNewExc] = useState("");
   const showLegacyExclusions: boolean = false;
   const inclusions = option.inclusions ?? [];
   const exclusions = option.exclusions ?? [];
   const summary = optionInclusionSummary(draft, option);
+  const approvedContent = buildAccommodationApprovedContent(draft, option, accommodationPreviewData);
 
   return (
     <div className="space-y-3">
@@ -3006,6 +3009,65 @@ function OptionInclusionsEditor({
                   <div className="mt-1 text-xl font-bold text-slate-900">{value}</div>
                 </div>
               ))}
+            </div>
+
+            {/* LOCAL ACCOMMODATION APPROVED CONTENT PREVIEW v22 — DISPLAY ONLY */}
+            <div data-testid="accommodation-approved-copy-v22" className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">Automatic Price Sheet Wording · Accommodation</h4>
+                <p className="mt-1 text-xs text-slate-500">Local preview from selected hotels and meal plans; changes appear immediately. This does not save or publish quotation notes.</p>
+              </div>
+              <section className="space-y-2">
+                <div className="text-xs font-bold uppercase tracking-wide text-emerald-800">03 – Inclusions · Accommodation &amp; Meal Plan</div>
+                <div className="text-sm font-semibold text-slate-800">{approvedContent.optionHeading}</div>
+                {approvedContent.inclusions.length ? (
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+                    {approvedContent.inclusions.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+                  </ul>
+                ) : <p className="text-sm text-amber-800">No hotel accommodation selected yet. No inclusion wording generated.</p>}
+              </section>
+              <section className="space-y-2 border-t border-slate-100 pt-3">
+                <div className="text-xs font-bold uppercase tracking-wide text-blue-800">02 – Optionals / Supplements · Accommodation</div>
+                {approvedContent.optionals.length ? (
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+                    {approvedContent.optionals.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+                  </ul>
+                ) : <p className="text-xs text-slate-500">No paid accommodation supplement has been selected. Single-room and extra-night supplements will require an explicit costing selection; no amount is invented.</p>}
+              </section>
+              <section className="space-y-2 border-t border-slate-100 pt-3">
+                <div className="text-xs font-bold uppercase tracking-wide text-rose-800">04 – Exclusions · Accommodation &amp; Meals</div>
+                <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+                  {approvedContent.exclusions.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+                </ul>
+                {approvedContent.notIncludedMeals.length > 0 && (
+                  <div className="mt-2 rounded-md bg-slate-50 p-3 text-xs text-slate-600">
+                    <div className="font-semibold">Not included under the selected hotel meal plans (applicability notes)</div>
+                    <ul className="mt-1 list-disc space-y-1 pl-4">
+                      {approvedContent.notIncludedMeals.map((line, i) => <li key={`${i}-${line}`}>{line}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </section>
+              {approvedContent.stays.length > 0 && (
+                <details className="rounded-md bg-slate-50 p-3 text-xs text-slate-700">
+                  <summary className="cursor-pointer font-semibold">Show accommodation selections used ({approvedContent.stays.length} nights)</summary>
+                  <ul className="mt-2 space-y-1">
+                    {approvedContent.stays.map((stay) => (
+                      <li key={`${stay.day}-${stay.destination}`}>
+                        Day {stay.day} · {stay.destination} — {stay.hotel} · {stay.room} · {stay.mealPlan}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              {(approvedContent.pendingNights.length > 0 || approvedContent.explicitlyExcludedNights.length > 0 || approvedContent.unsupportedPlans.length > 0) && (
+                <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-950 space-y-1">
+                  {approvedContent.pendingNights.length > 0 && <p>Hotel selection pending: {approvedContent.pendingNights.join("; ")}. Not claimed as included.</p>}
+                  {approvedContent.explicitlyExcludedNights.length > 0 && <p>Explicitly not in package accommodation: {approvedContent.explicitlyExcludedNights.join("; ")}.</p>}
+                  {approvedContent.unsupportedPlans.length > 0 && <p>Meal plan wording needs review: {approvedContent.unsupportedPlans.join("; ")}.</p>}
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">Approved text basis: BOS Price Sheet Sections 02.2, 03.2 and 04.1–4.6. Final costing, availability, supplements and GST are verified separately.</p>
             </div>
 
             {/* <div>
