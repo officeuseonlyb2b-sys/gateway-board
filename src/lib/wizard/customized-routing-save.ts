@@ -190,6 +190,27 @@ function programmeIdentity(programme: SavedProgram): string {
   });
 }
 
+/** Route identity deliberately excludes editable presentation metadata. */
+function sameCanonicalRoute(left: SavedProgram, right: SavedProgram): boolean {
+  const leftFingerprint = programmeRoutingFingerprint(left);
+  const rightFingerprint = programmeRoutingFingerprint(right);
+  return Boolean(leftFingerprint && rightFingerprint && leftFingerprint === rightFingerprint);
+}
+
+function programmeFromRoutingSnapshot(snapshot: ItineraryRoutingSnapshot): SavedProgram {
+  return {
+    id: snapshot.programmeId, code: snapshot.programmeCode, name: snapshot.programmeName,
+    nights: snapshot.nights, days: snapshot.daysCount,
+    duration_label: `${snapshot.nights} Nights / ${snapshot.daysCount} Days`,
+    routing_summary: snapshot.routingSummary, routing: snapshot.routing,
+    cities: unique([snapshot.startCity, snapshot.endCity, ...snapshot.routing.flatMap((row) => [row.from_city || "", row.destination_city || "", row.overnight_city || ""])]),
+    categories: [], departure_city: snapshot.startCity, ending_city: snapshot.endCity,
+    travel_modes: [], inclusions: [], exclusions: [],
+    source: snapshot.sourceType === "manual" ? "Manual" : "Quotation Builder",
+    status: "Active", created_at: snapshot.savedAt, updated_at: snapshot.savedAt,
+  };
+}
+
 function isDayZero(day: RoutingDay): boolean {
   return Boolean(day.is_day_zero || day.day === 0);
 }
@@ -234,6 +255,11 @@ export function customizedRoutingSaveErrors(
     previousCity = destinations.at(-1) || overnightCity || previousCity;
   }
 
+  /* Legacy cache duplicate checks intentionally disabled: IndexedDB is the
+     canonical local routing source and is checked immediately before save. */
+  return [...new Set(errors)];
+
+  /*
   const code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
   if (code) {
     const sameCode = programmes.find((programme) => programme.code.trim().toUpperCase() === code);
@@ -254,6 +280,7 @@ export function customizedRoutingSaveErrors(
       errors.push(`This Programme identity is already saved as ${sameName.code}; keep its canonical code or select the existing Programme.`);
     }
   }
+  */
   return [...new Set(errors)];
 }
 
@@ -297,26 +324,33 @@ export async function saveCustomizedRoutingToItineraryMaster(
   const errors = customizedRoutingSaveErrors(draft, cities, before);
   if (errors.length) throw new Error(errors.join(" "));
 
+  const existingItineraries = await listItineraries();
+  const canonicalProgrammes = existingItineraries
+    .filter((item) => item.routingSnapshot && (Boolean(item.sourceQuotationId) || item.routingSnapshot.sourceType === "manual"))
+    .map((item) => programmeFromRoutingSnapshot(item.routingSnapshot!));
   let code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
   if (!code) {
-    const sameName = before.find((programme) => normalized(programme.name) === normalized(draft.new_program_name || draft.program_name));
+    const sameName = canonicalProgrammes.find((programme) => normalized(programme.name) === normalized(draft.new_program_name || draft.program_name));
     if (sameName) {
       const sameNameCandidate = buildProgramme(draft, cities, actor, sameName.code);
-      if (programmeIdentity(sameName) === programmeIdentity(sameNameCandidate)) code = sameName.code;
+      if (sameCanonicalRoute(sameName, sameNameCandidate)) code = sameName.code;
     }
   }
   if (!code) {
-    code = nextProgramCode(before);
+    code = nextProgramCode([...before, ...canonicalProgrammes]);
   }
   const candidate = buildProgramme(draft, cities, actor, code);
-  const sameCode = before.find((programme) => programme.code.trim().toUpperCase() === code);
+  const sameCode = canonicalProgrammes.find((programme) => programme.code.trim().toUpperCase() === code);
+  const sameName = canonicalProgrammes.find((programme) => normalized(programme.name) === normalized(candidate.name));
   let programCreated = false;
   let programme: SavedProgram;
   if (sameCode) {
-    if (programmeIdentity(sameCode) !== programmeIdentity(candidate)) {
-      throw new Error(`Programme Code ${code} already belongs to “${sameCode.name}”. No existing Programme was changed.`);
+    if (!sameCanonicalRoute(sameCode, candidate)) {
+      throw new Error(`Active Programme conflict: code ${code} belongs to ${sameCode.name} with a different saved route. Choose a new unique code; the active Programme was preserved.`);
     }
     programme = sameCode;
+  } else if (sameName && !sameCanonicalRoute(sameName, candidate)) {
+    throw new Error(`Active Programme conflict: ${sameName.name} already exists as ${sameName.code} with a different saved route. Choose a distinct Programme Name and code; the active Programme was preserved.`);
   } else {
     // The legacy Programme collection is a large localStorage cache. Routing
     // saves are durable through the Itinerary Master snapshot below, so never
@@ -349,7 +383,6 @@ export async function saveCustomizedRoutingToItineraryMaster(
     sourceQuotationId,
     savedAt: new Date().toISOString(),
   };
-  const existingItineraries = await listItineraries();
   const existingItinerary = existingItineraries.find(
     (item) => item.sourceQuotationId === sourceQuotationId && item.programmeId === programme.id,
   ) || existingItineraries.find((item) => item.programmeId === programme.id);

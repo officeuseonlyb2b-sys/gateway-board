@@ -312,9 +312,17 @@ export interface DestinationCity {
 export interface DestinationTour {
   id: string;
   city_id: string;
+  /** Immutable cross-application business key; `id` remains the internal FK. */
+  tour_code?: string;
   title: string;
   description?: string;
   created_at: string;
+  /** Authoritative database concurrency token; absent only for unsynced local seeds. */
+  updated_at?: string;
+  /** Archived Tours remain in the authoritative cache for historical references. */
+  archived_at?: string | null;
+  archived_by?: string | null;
+  archived_reason?: string | null;
 }
 
 export const GUIDE_LANGUAGES = [
@@ -758,6 +766,9 @@ export interface BrochureHotelRate {
   id: string;
   hotel_id: string;
   rate_basis: "per_night" | "full_programme";
+  /** Legacy records may be unset; they require confirmation before automatic costing. */
+  season_category?: "summer" | "winter" | "wildlife" | "custom";
+  custom_season_name?: string;
   pricing_basis: BrochureHotelRatePricingBasis;
   validity_from: string;
   validity_to: string;
@@ -3221,17 +3232,23 @@ export const db = {
   addDestinationTour(
     input: {
       city_id: string;
+      tour_code: string;
       title: string;
       description?: string;
       forcedId?: string;
+      updated_at?: string;
+      archived_at?: string | null;
+      archived_by?: string | null;
+      archived_reason?: string | null;
     },
   ): DestinationTour | null {
     const d = load();
 
     const title =
       input.title.trim();
+    const tourCode = input.tour_code.trim().toUpperCase();
 
-    if (!title) return null;
+    if (!title || !tourCode) return null;
 
     const city =
       d.destination_cities.find(
@@ -3245,10 +3262,7 @@ export const db = {
     if (
       d.destination_tours.some(
         (t) =>
-          t.city_id ===
-            city.id &&
-          t.title.toLowerCase() ===
-            title.toLowerCase(),
+          (t.tour_code ?? `LEGACY-${t.id}`.toUpperCase()) === tourCode,
       )
     ) {
       return null;
@@ -3261,12 +3275,17 @@ export const db = {
           uid(),
         city_id:
           city.id,
+        tour_code: tourCode,
         title,
         description:
           input.description
             ?.trim() ||
           undefined,
         created_at: now(),
+        ...(input.updated_at ? { updated_at: input.updated_at } : {}),
+        archived_at: input.archived_at ?? null,
+        archived_by: input.archived_by ?? null,
+        archived_reason: input.archived_reason ?? null,
       };
 
     d.destination_tours.push(
@@ -3279,9 +3298,7 @@ export const db = {
       site_name: title,
       indian_rate: 0,
       foreigner_rate: 0,
-      notes:
-        t.description ??
-        "",
+      notes: "",
       is_active: true,
       created_at: now(),
       tour_id: t.id,
@@ -3317,8 +3334,14 @@ export const db = {
   updateDestinationTour(
     id: string,
     patch: {
+      /** The remote database authorizes/audits code changes; local state mirrors it. */
+      tour_code?: string;
       title?: string;
       description?: string;
+      updated_at?: string;
+      archived_at?: string | null;
+      archived_by?: string | null;
+      archived_reason?: string | null;
     },
   ) {
     const d = load();
@@ -3329,6 +3352,12 @@ export const db = {
       );
 
     if (!t) return;
+
+    if (patch.tour_code != null) {
+      const code = patch.tour_code.trim().toUpperCase();
+      if (!code || d.destination_tours.some((other) => other.id !== id && (other.tour_code ?? `LEGACY-${other.id}`.toUpperCase()) === code)) return false;
+      t.tour_code = code;
+    }
 
     if (
       patch.title != null
@@ -3382,8 +3411,16 @@ export const db = {
         undefined;
     }
 
+    if (patch.updated_at !== undefined) {
+      t.updated_at = patch.updated_at;
+    }
+    if (patch.archived_at !== undefined) t.archived_at = patch.archived_at;
+    if (patch.archived_by !== undefined) t.archived_by = patch.archived_by;
+    if (patch.archived_reason !== undefined) t.archived_reason = patch.archived_reason;
+
     persist();
     emit();
+    return true;
   },
 
   deleteDestinationTour(

@@ -320,6 +320,9 @@ export function brochureAccommodationForOption(
     const hotel = selection?.hotel_id
       ? db.hotels.find((item) => item.id === selection.hotel_id)
       : undefined;
+    const isBlackout = Boolean(
+      date && hotel?.blackout_ranges?.some((range) => range.from <= date && date <= range.to),
+    );
     const referenceRates = !validityConfirmed && draft.has_dates === false && selection?.hotel_id
       ? brochureReferenceRatesForHotel(selection.hotel_id, rates)
       : [];
@@ -330,6 +333,8 @@ export function brochureAccommodationForOption(
       : undefined;
     const resolution = noHotel
       ? { status: "missing_context" as const }
+      : isBlackout
+        ? { status: "blackout" as const }
       : selection?.hotel_id
         ? brochureRateForNight(
             draft,
@@ -339,9 +344,13 @@ export function brochureAccommodationForOption(
             rates,
           )
         : { status: "missing_context" as const };
-    const calculationRate = resolution.status === "covered" ? resolution.rate : referenceRate;
+    const calculationRate = resolution.status === "blackout"
+      ? undefined
+      : resolution.status === "covered" ? resolution.rate : referenceRate;
     const pricingSource = noHotel
       ? "no_charge" as const
+      : resolution.status === "blackout"
+        ? "unavailable" as const
       : resolution.status === "covered"
         ? validityConfirmed ? "validated" as const : "reference_preview" as const
         : referenceRate

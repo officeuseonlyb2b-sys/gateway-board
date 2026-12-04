@@ -92,7 +92,7 @@ export function buildSavedQuote(
   const scenarioDefs: CostScenario[] =
     draft.scenarios?.length && !draft.transport_options?.length
       ? draft.scenarios
-      : scenarioOptions.flatMap((option) => {
+      : scenarioOptions.flatMap<CostScenario>((option) => {
           if (draft.transport_options?.length) {
             return draft.transport_options.map((transport) => ({
               id: `saved-${option.key}-${transport.id}`,

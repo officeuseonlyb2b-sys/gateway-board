@@ -6,6 +6,7 @@ import {
   replaceEmployeesFromCloud,
   replaceAssignmentCandidatesFromCloud,
   replaceQueryFromCloud,
+  removeSoftDeletedQuery,
   replaceStandaloneQuotationReviewsFromCloud,
   upsertStandaloneQuotationReviewFromCloud,
   listEmployees,
@@ -37,6 +38,12 @@ import {
 type CloudRow = { id: string; data: unknown };
 type CloudQueryRow = CloudRow & { owner_user_id: string | null };
 export type CrmQuerySaveResult = { ok: boolean; queryId: string; error?: unknown };
+export type CrmRealtimeDiagnostic = {
+  status: "SUBSCRIBED" | "CHANNEL_ERROR" | "TIMED_OUT" | "CLOSED";
+  at: string;
+  /** Safe summary only: never an access token, payload, or database row. */
+  error?: string;
+};
 
 let started = false;
 let ready = false;
@@ -53,6 +60,28 @@ let cloudReviewSignatures = new Map<string, string>();
 let rejectedBackgroundQuerySignatures = new Map<string, string>();
 let assignmentDirectoryFlight: Promise<void> | null = null;
 let crmRefreshCalls = 0;
+let crmRealtimeDiagnostic: CrmRealtimeDiagnostic | undefined;
+
+/** Last CRM Realtime state for safe browser-console/support diagnostics. */
+export function getCrmRealtimeDiagnostic(): CrmRealtimeDiagnostic | undefined {
+  return crmRealtimeDiagnostic ? { ...crmRealtimeDiagnostic } : undefined;
+}
+
+function recordCrmRealtimeStatus(
+  status: CrmRealtimeDiagnostic["status"],
+  error?: Error,
+) {
+  crmRealtimeDiagnostic = {
+    status,
+    at: new Date().toISOString(),
+    ...(error?.message ? { error: error.message.slice(0, 500) } : {}),
+  };
+  if (status === "SUBSCRIBED") {
+    console.info("[crm] realtime channel subscribed");
+    return;
+  }
+  console.warn(`[crm] realtime channel ${status}`, crmRealtimeDiagnostic);
+}
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const asJson = (value: unknown): Json => JSON.parse(JSON.stringify(value)) as Json;
@@ -430,6 +459,27 @@ export async function saveCrmQueryNow(queryId: string): Promise<CrmQuerySaveResu
   return { ok: true, queryId: query.query_id };
 }
 
+/**
+ * Soft-delete through the database RPC. The database verifies Super Admin
+ * membership; hiding the UI control is deliberately not the authorization
+ * boundary. Only remove the local row after the server confirms success.
+ */
+export async function softDeleteCrmQueryNow(queryId: string): Promise<void> {
+  const query = getCrmSnapshot().queries.find(
+    (item) => item.id === queryId || item.query_id === queryId,
+  );
+  if (!query) throw new Error("The Query could not be resolved.");
+  const result = await (supabase as unknown as {
+    rpc: (name: string, args: Record<string, unknown>) => Promise<{ data: boolean | null; error: unknown }>;
+  }).rpc("soft_delete_crm_query", { p_query_id: query.id });
+  if (result.error) throw result.error;
+  if (result.data !== true) throw new Error("The Query was not deleted.");
+  ownerUserIdByQueryId.delete(query.id);
+  cloudQuerySignatures.delete(query.id);
+  rejectedBackgroundQuerySignatures.delete(query.id);
+  removeSoftDeletedQuery(query.id);
+}
+
 async function upsertSnapshot(snapshot: CrmSnapshot, requiredQueryId?: string): Promise<void> {
   const actor = currentActiveEmployee();
   if (!actor) {
@@ -761,7 +811,10 @@ async function pullAndMerge(run: number) {
   );
   const superAdmin = currentEmployee?.role === "Super Admin";
   const merged: CrmSnapshot = {
-    queries: superAdmin ? mergeById(remote.queries, local.queries) : remote.queries,
+    // Queries are always cloud-authoritative after initial import. In
+    // particular, a soft-deleted row is intentionally absent from the RLS
+    // result and must never be resurrected from a browser cache.
+    queries: remote.queries,
     tasks: superAdmin ? mergeById(remote.tasks, local.tasks) : remote.tasks,
     employees: remote.employees,
     events: superAdmin ? mergeById(remote.events, local.events).slice(0, 800) : remote.events,
@@ -773,8 +826,7 @@ async function pullAndMerge(run: number) {
   ready = true;
   const recoveredLocalRecords =
     superAdmin &&
-    (merged.queries.length !== remote.queries.length ||
-      merged.tasks.length !== remote.tasks.length ||
+    (merged.tasks.length !== remote.tasks.length ||
       merged.events.length !== remote.events.length ||
       merged.standaloneQuotationReviews.length !== remote.standaloneQuotationReviews.length);
   if (recoveredLocalRecords) await upsertSnapshot(merged);
@@ -785,7 +837,14 @@ async function readEmployeeRows(): Promise<Employee[]> {
     // This RPC exposes the complete directory only to an active linked Super
     // Admin; all other employees receive their own row. It keeps Team & Access
     // functional without a cross-employee browser table policy.
-    const { data, error } = await supabase.rpc("crm_authorized_employee_directory");
+    const employeeDirectoryRpc = supabase.rpc.bind(supabase) as unknown as (
+      name: string,
+      args: Record<string, never>,
+    ) => Promise<{
+      data: Array<{ id: string; data: unknown }> | null;
+      error: { message: string } | null;
+    }>;
+    const { data, error } = await employeeDirectoryRpc("crm_authorized_employee_directory", {});
     if (error) throw error;
     return (data ?? []).map((row) => ({ ...(row.data as Employee), id: row.id }));
   }
@@ -984,11 +1043,11 @@ export function startCrmSync(includeBusiness = true): () => void {
   );
   const offPersist = includeBusiness ? onCrmPersist(schedulePush) : () => {};
 
-  channel = supabase
+  const nextChannel = supabase
     .channel("crm-shared")
     .on("postgres_changes", { event: "*", schema: "public", table: "crm_employees" }, pull);
   if (includeBusiness)
-    channel
+    nextChannel
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_queries" }, pull)
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_tasks" }, pull)
       .on("postgres_changes", { event: "*", schema: "public", table: "crm_events" }, pull)
@@ -997,12 +1056,45 @@ export function startCrmSync(includeBusiness = true): () => void {
         { event: "*", schema: "public", table: "crm_standalone_quotation_reviews" },
         pull,
       );
-  channel.on(
+  nextChannel.on(
     "postgres_changes",
     { event: "*", schema: "public", table: "crm_notifications" },
     () => void pullNotifications(),
   );
-  channel.subscribe();
+  channel = nextChannel;
+
+  // supabase-js also updates Realtime on INITIAL_SESSION, SIGNED_IN, and
+  // TOKEN_REFRESHED. Do this once before subscribing as well, so a CRM channel
+  // cannot race the restored browser session (a 101 WebSocket handshake alone
+  // does not mean the authenticated postgres_changes join succeeded).
+  void supabase.auth
+    .getSession()
+    .then(async ({ data, error }) => {
+      if (error) throw error;
+      if (!data.session?.access_token) {
+        throw new Error("No authenticated Supabase session is available for CRM Realtime.");
+      }
+      await supabase.realtime.setAuth(data.session.access_token);
+      if (run !== syncGeneration || channel !== nextChannel) return;
+      nextChannel.subscribe((status, error) => {
+        if (run !== syncGeneration || channel !== nextChannel) return;
+        if (status === "SUBSCRIBED") {
+          recordCrmRealtimeStatus(status);
+          // A database read after every successful join/rejoin makes the UI
+          // converge even if a change happened during the WebSocket reconnect.
+          // readCloud is RLS-filtered and cloud-authoritative, so soft-deleted
+          // Queries cannot be reintroduced from a browser cache.
+          pull();
+          return;
+        }
+        recordCrmRealtimeStatus(status, error);
+      });
+    })
+    .catch((error) => {
+      if (run !== syncGeneration || channel !== nextChannel) return;
+      const message = error instanceof Error ? error.message : "Session authentication failed";
+      recordCrmRealtimeStatus("CHANNEL_ERROR", new Error(message));
+    });
 
   return () => {
     syncGeneration++;
@@ -1020,5 +1112,6 @@ export function startCrmSync(includeBusiness = true): () => void {
     cloudTaskSignatures = new Map();
     cloudReviewSignatures = new Map();
     rejectedBackgroundQuerySignatures = new Map();
+    crmRealtimeDiagnostic = undefined;
   };
 }

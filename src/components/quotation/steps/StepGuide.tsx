@@ -23,6 +23,7 @@ import {
 } from "@/components/ui/select";
 import { inr } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { findTourByCode, tourMasterLabel } from "@/lib/tour-master";
 import {
   useDB,
   guideConfiguredLanguages,
@@ -283,10 +284,12 @@ export function Step13({ draft, set }: StepProps) {
     const context = landDayContext(draft, route, db);
     const selectedTitleMap = route.tours_selected_by_city ?? {};
     const selectedIdMap = route.tour_ids_by_city ?? {};
+    const selectedCodeMap = route.tour_codes_by_city ?? {};
     const selectionCityKeys = [
       ...new Set([
         ...Object.keys(selectedTitleMap),
         ...Object.keys(selectedIdMap),
+        ...Object.keys(selectedCodeMap),
         ...Object.keys(route.tour_titles_by_city ?? {}),
       ]),
     ];
@@ -295,11 +298,14 @@ export function Step13({ draft, set }: StepProps) {
       const legacyTitle = route.tour_titles_by_city?.[cityKey];
       if (legacyTitle && !titles.includes(legacyTitle)) titles.push(legacyTitle);
       const ids = selectedIdMap[cityKey] ?? [];
-      return Array.from({ length: Math.max(titles.length, ids.length) }, (_, index) => {
+      const codes = selectedCodeMap[cityKey] ?? [];
+      return Array.from({ length: Math.max(titles.length, ids.length, codes.length) }, (_, index) => {
         const tourId = ids[index];
+        const tourCode = codes[index];
+        const resolvedByCode = findTourByCode(db.destination_tours, tourCode);
         const title =
-          titles[index] ?? db.destination_tours.find((tour) => tour.id === tourId)?.title ?? "";
-        return { cityKey, title, tourId };
+          titles[index] ?? resolvedByCode?.title ?? db.destination_tours.find((tour) => tour.id === tourId)?.title ?? "";
+        return { cityKey, title, tourId: tourId ?? resolvedByCode?.id };
       }).filter(({ title }) => Boolean(title));
     });
     if (route.tour_title && !routingSelections.some(({ title }) => title === route.tour_title)) {
@@ -334,7 +340,7 @@ export function Step13({ draft, set }: StepProps) {
         matchingGuide ??
         ({
           id: `routing-tour-unconfigured::${route.day}::${key}`,
-          name: selection.title,
+          name: destinationTour ? tourMasterLabel(destinationTour) : selection.title,
           guide_type: "Hindi Guide - Local",
           destination: city,
           city,
