@@ -311,6 +311,7 @@ export interface DestinationCity {
 
 export interface DestinationTour {
   id: string;
+  tour_code?: string;
   city_id: string;
   title: string;
   description?: string;

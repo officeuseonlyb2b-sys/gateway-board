@@ -92,6 +92,7 @@ export interface RoutingDay {
   tour_titles_by_city?: Record<string, string>; // legacy single tour per city
   tours_selected_by_city?: Record<string, string[]>; // NEW multi-select: routing city id → array of tour titles
   tour_ids_by_city?: Record<string, string[]>; // stable destination-tour IDs persisted alongside display titles
+  tour_codes_by_city?: Record<string, string[]>;
   from_city?: string; // free-text / city id, day 1 auto from departure_city
   to_city?: string; // mirror of to_city_id/city_id (kept in sync); "Departure" on last day
   travel_by?:
@@ -187,6 +188,8 @@ export interface MiscLine {
   rate: number;
   unit: string;
   rate_basis?: "per_person" | "fixed_range" | "foc_range";
+  /** The costing selection is authoritative for the consolidated quotation notes. */
+  inclusion_status?: "included" | "optional" | "excluded" | "removed";
   pax_ranges?: PaxRangePrice[]; // Brochure only
   from_routing_days?: number[]; // day numbers that added this via Step 9
 }

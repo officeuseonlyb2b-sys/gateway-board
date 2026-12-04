@@ -23,6 +23,7 @@ import {
   mealPlanCoverage,
 } from "@/lib/wizard/calc";
 import { findRatePlan } from "@/lib/wizard/rate-lookup";
+import { buildMealsApprovedContent } from "@/lib/wizard/meals-approved-content";
 import {
   hotelSelectionForDay,
   type MealChoice,
@@ -250,6 +251,12 @@ export function StepMeals({ draft, set }: StepProps) {
   const optionalLunchRows = arrangements("lunch", "optional");
   const optionalDinnerRows = arrangements("dinner", "optional");
   const dashboardCounts = mealDashboardCounts(mealRows);
+  const approvedMealCopy = buildMealsApprovedContent(draft, option, db, mealRows, {
+    optionalLunchFinal: optionalLunch.final_total,
+    optionalDinnerFinal: optionalDinner.final_total,
+    optionalLunchPP: optionalLunch.per_person,
+    optionalDinnerPP: optionalDinner.per_person,
+  });
 
   const MealSummaryCard = ({
     title,
@@ -434,7 +441,7 @@ export function StepMeals({ draft, set }: StepProps) {
               {items.map((item) => {
                 const rowCommercial = hotelMealCommercials(draft, item.total);
                 return (
-                  <tr key={`${item.day}-${item.city_id}-${item.meal}`} className="border-t">
+                  <tr key={`${item.day}-${item.city_id}-${item.meal_type}`} className="border-t">
                     <td className="p-2">{item.day}</td>
                     <td className="p-2">{item.date}</td>
                     <td className="p-2">{item.city}</td>
@@ -712,6 +719,87 @@ export function StepMeals({ draft, set }: StepProps) {
               ))}
             </tbody>
           </table>
+        </div>
+      </Card>
+      {/* LOCAL MEALS APPROVED CONTENT PREVIEW v23 — DISPLAY ONLY */}
+      <Card data-testid="meals-approved-copy-v23" className="overflow-hidden border-slate-200 bg-white">
+        <div className="border-b border-slate-200 bg-slate-50/70 px-5 py-4">
+          <h3 className="text-sm font-semibold text-slate-900">Automatic Price Sheet Wording · Meals</h3>
+          <p className="mt-1 text-xs text-slate-500">
+            {approvedMealCopy.optionHeading} · Local read-only preview from selected included, optional and hotel-plan meals.
+          </p>
+        </div>
+        <div className="space-y-5 p-5">
+          <section className="space-y-2">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-emerald-800">03 – Inclusions · Meals</h4>
+            {approvedMealCopy.inclusions.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+                {approvedMealCopy.inclusions.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-500">No included meals selected for this accommodation option.</p>
+            )}
+            {approvedMealCopy.includedDetails.length > 0 && (
+              <details className="rounded-md bg-slate-50 p-3 text-xs text-slate-700">
+                <summary className="cursor-pointer font-semibold">Show included meals used ({approvedMealCopy.includedDetails.length})</summary>
+                <ul className="mt-2 list-disc space-y-1 pl-4">
+                  {approvedMealCopy.includedDetails.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+                </ul>
+              </details>
+            )}
+          </section>
+          <section className="space-y-2 border-t border-slate-100 pt-4">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-blue-800">02 – Optionals / Supplements · Meals</h4>
+            {approvedMealCopy.optionalText.length > 0 ? (
+              <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+                {approvedMealCopy.optionalText.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+              </ul>
+            ) : (
+              <p className="text-xs text-slate-500">
+                {approvedMealCopy.counts.optionalLunch + approvedMealCopy.counts.optionalDinner > 0
+                  ? "Optional selection exists but no approved supplement sentence covers that meal type; check the warning below."
+                  : "No optional lunch or dinner selected."}
+              </p>
+            )}
+            {approvedMealCopy.optionalDetails.length > 0 && (
+              <>
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
+                  <div className="font-semibold text-slate-800">Calculated optional selling price</div>
+                  <div className="mt-1 text-slate-700">{inr(approvedMealCopy.supplementPrice.perPerson)} per person at current pricing pax</div>
+                  <div className="text-slate-600">{inr(approvedMealCopy.supplementPrice.finalTotal)} total for current costing scenario</div>
+                  <div className="mt-1 text-[11px] text-slate-500">Optional pricing is separate from the included package rate.</div>
+                </div>
+                <details className="rounded-md bg-slate-50 p-3 text-xs text-slate-700">
+                  <summary className="cursor-pointer font-semibold">Show optional meal selections ({approvedMealCopy.optionalDetails.length})</summary>
+                  <ul className="mt-2 list-disc space-y-1 pl-4">
+                    {approvedMealCopy.optionalDetails.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+                  </ul>
+                </details>
+              </>
+            )}
+            {approvedMealCopy.priceReviewWarnings.length > 0 && (
+              <ul className="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 list-disc space-y-1 pl-6">
+                {approvedMealCopy.priceReviewWarnings.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+              </ul>
+            )}
+          </section>
+          <section className="space-y-2 border-t border-slate-100 pt-4">
+            <h4 className="text-xs font-bold uppercase tracking-wide text-rose-800">04 – Exclusions · Meals</h4>
+            <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-700">
+              {approvedMealCopy.exclusions.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+            </ul>
+            {approvedMealCopy.excludedSelections.length > 0 && (
+              <div className="rounded-md bg-slate-50 p-3 text-xs text-slate-700">
+                <div className="font-semibold">Explicitly removed meal selections (review only)</div>
+                <ul className="mt-1 list-disc space-y-1 pl-4">
+                  {approvedMealCopy.excludedSelections.map((line, index) => <li key={`${index}-${line}`}>{line}</li>)}
+                </ul>
+              </div>
+            )}
+          </section>
+          <p className="text-[11px] text-slate-500">
+            Source: BOS Price Sheet approved text, Sections 02.3, 03.2 and 04.1–4.6. This is a local preview only; final PDF notes and saved quotations are not modified.
+          </p>
         </div>
       </Card>
     </div>
