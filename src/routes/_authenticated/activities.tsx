@@ -55,7 +55,9 @@ function ActivitiesPage() {
   const data = useDB();
   // Cities come from Destinations master (shared).
   const destinations = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState("");
@@ -76,6 +78,8 @@ function ActivitiesPage() {
   const selection = useVisibleSelection(activities.map((activity) => activity.id));
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  // Single-record Delete must use the same audited server RPC as Bulk Delete.
+  const [singleDeleteTarget, setSingleDeleteTarget] = useState<Activity | null>(null);
   const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
   const selectedActivities = activities.filter((activity) => selection.selected.has(activity.id));
   const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
@@ -86,8 +90,7 @@ function ActivitiesPage() {
 
   function actCount(id: string) { return data.activities.filter((a) => a.destination_id === id).length; }
   function deleteAct(a: Activity) {
-    if (!confirm(`Delete "${a.activity_name}"?`)) return;
-    db.deleteActivity(a.id); toast.success("Activity deleted.");
+    setSingleDeleteTarget(a);
   }
 
   function slabsSummary(a: Activity): string {
@@ -248,7 +251,7 @@ function ActivitiesPage() {
                           <Button variant="ghost" size="icon" onClick={() => { setEditingAct(a); setActOpen(true); }}>
                             <Pencil className="h-4 w-4" />
                           </Button>
-                          <Button variant="ghost" size="icon" onClick={() => deleteAct(a)}>
+                          <Button variant="ghost" size="icon" onClick={() => deleteAct(a)} disabled={!access.canManageCostingMasters} title={access.canManageCostingMasters ? "Delete activity (audited)" : "Only an active linked Super Admin can delete activities"}>
                             <Trash2 className="h-4 w-4 text-destructive" />
                           </Button>
                         </TableCell>
@@ -297,6 +300,31 @@ function ActivitiesPage() {
           const result = await bulkEditCostingMasterRows("activities", ids, patch);
           toast.success(`Activities updated for ${result.updatedCount} selected record(s).`);
           return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={singleDeleteTarget !== null}
+        onOpenChange={(open) => { if (!open) setSingleDeleteTarget(null); }}
+        title="Delete Activity & Experience"
+        records={singleDeleteTarget ? [{ id: singleDeleteTarget.id, label: singleDeleteTarget.activity_name }] : []}
+        dependencyPreview={[
+          "This operation checks linked quotations, routing, reviews and published Portal snapshots before deleting.",
+          "An audit record and pre-delete backup are committed in the same database transaction.",
+        ]}
+        confirmationText="DELETE ACTIVITIES (1)"
+        deleteEnabled={bulkDeleteEnabled && !!singleDeleteTarget && singleDeleteTarget.destination_id === selectedId}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          if (!singleDeleteTarget || singleDeleteTarget.destination_id !== selectedId) {
+            throw new Error("The selected activity or destination changed. Close and retry.");
+          }
+          return await bulkDeleteCostingMasterRows({
+            collection: "activities",
+            ids: [singleDeleteTarget.id],
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation: "DELETE ACTIVITIES (1)",
+          });
         }}
       />
       <MasterBulkDeletePreviewDialog

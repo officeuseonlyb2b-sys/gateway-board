@@ -20,9 +20,9 @@ let pulling: Promise<void> | null = null;
 // schema when the new archive feature has explicitly been enabled.
 let legacyArchiveColumnsAbsent = false;
 
-async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] } | null> {
+async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[]; hadAnyCityRows: boolean } | null> {
   const [cityResult, tourResult] = await Promise.all([
-    supabase.from("destination_cities").select("id,name"),
+    supabase.from("destination_cities").select("*"),
     legacyArchiveColumnsAbsent && import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true"
       ? supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at")
       : supabase.from("destination_tours").select("id,city_id,tour_code,title,description,updated_at,archived_at,archived_by,archived_reason"),
@@ -73,7 +73,16 @@ async function fetchAll(): Promise<{ cities: RemoteCity[]; tours: RemoteTour[] }
     );
     return null;
   }
-  return { cities: cityResult.data ?? [], tours };
+  // Retired City and Tour rows remain in PostgreSQL to preserve historical
+  // aliases and foreign keys, but must NOT repopulate the active CRM cache.
+  const allCities = (cityResult.data ?? []) as Array<RemoteCity & { retired_at?: string | null }>;
+  const activeCities = allCities.filter((city) => !city.retired_at);
+  const activeCityIds = new Set(activeCities.map((city) => city.id));
+  return {
+    cities: activeCities.map(({ id, name }) => ({ id, name })),
+    tours: tours.filter((tour) => activeCityIds.has(tour.city_id)),
+    hadAnyCityRows: allCities.length > 0,
+  };
 }
 
 /** First run only: push existing local master data up so nothing is lost. */
@@ -117,7 +126,7 @@ export function pullDestinations(): Promise<void> {
     const remote = await fetchAll();
     if (!remote) return;
 
-    if (remote.cities.length === 0 && db.get().destination_cities.length > 0) {
+    if (!remote.hadAnyCityRows && db.get().destination_cities.length > 0) {
       console.warn("[destinations] remote catalogue is empty; startup will not seed browser-local destinations");
       reportMasterSyncIssue(
         "uninitialized",
@@ -206,6 +215,13 @@ export function startDestinationsSync(options?: { readOnly?: boolean }): () => v
 /** Write helpers — the UI calls these instead of writing to the local store. */
 export const destinationsRemote = {
   async addCity(name: string) {
+    const normalized = name.trim();
+    if (!normalized) throw new Error("City name is required.");
+    // The v4 retirement flag lives in app_master_state, and may be absent
+    // from browser cache. Always use audited SQL as the source of truth.
+    const { reactivateRetiredDestinationCity } = await import("@/lib/masters-remote");
+    const existingId = await reactivateRetiredDestinationCity(normalized);
+    if (existingId) return existingId;
     const id = `dc_${crypto.randomUUID()}`;
     const { error } = await supabase.from("destination_cities").insert({ id, name: name.trim() });
     if (error) throw new Error(error.message);
@@ -220,10 +236,10 @@ export const destinationsRemote = {
     if (error) throw new Error(error.message);
     await pullDestinations();
   },
-  async deleteCity(id: string) {
-    const { error } = await supabase.from("destination_cities").delete().eq("id", id);
-    if (error) throw new Error(error.message);
-    await pullDestinations();
+  // Server restores and deletes archived Tours and cleans up the City atomically.
+  async deleteCity(id: string, confirmation: string) {
+    const { deleteDestinationWithArchivedTours } = await import("@/lib/masters-remote");
+    return deleteDestinationWithArchivedTours({ cityId: id, confirmation });
   },
   async addTour(input: { city_id: string; tour_code: string; title: string; description?: string }) {
     const id = `dt_${crypto.randomUUID()}`;
@@ -240,7 +256,7 @@ export const destinationsRemote = {
   },
   /** Staging-only activation path; requires the reviewed allocator migration. */
   async addTourWithGeneratedCode(input: { city_id: string; title: string; description?: string }) {
-    const { data, error } = await supabase.rpc("create_destination_tour_with_generated_code", {
+    const { data, error } = await supabase.rpc("create_destination_tour_with_generated_code_v6", {
       p_city_id: input.city_id,
       p_title: input.title.trim(),
       p_description: input.description?.trim() || null,

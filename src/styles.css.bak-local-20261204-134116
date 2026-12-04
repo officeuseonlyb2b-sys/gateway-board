@@ -1,0 +1,396 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-light: var(--primary-light);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent-light: var(--accent-light);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-gold: var(--gold);
+  --color-gold-foreground: var(--gold-foreground);
+  --color-teal: var(--teal);
+  --color-sand: var(--sand);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Inter", "Plus Jakarta Sans", sans-serif;
+}
+
+:root {
+  --radius: 0.75rem;
+
+  /* Premium navy + muted gold palette */
+  --background: #f0f2f5;
+  --foreground: #0f2d48;
+
+  --card: #ffffff;
+  --card-foreground: #0f2d48;
+  --popover: #ffffff;
+  --popover-foreground: #0f2d48;
+
+  --primary: #0f2d48;
+  /* dark navy */
+  --primary-foreground: #ffffff;
+  --primary-light: #1a4a6b;
+  /* medium navy */
+
+  --secondary: #f3f4f6;
+  --secondary-foreground: #0f2d48;
+
+  --muted: #f3f4f6;
+  --muted-foreground: #9ca3af;
+
+  --accent: #c9a84c;
+  /* muted gold */
+  --accent-foreground: #ffffff;
+  --accent-light: #f5edd6;
+  /* very light gold */
+
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  --border: #e5e7eb;
+  --input: #e5e7eb;
+  --ring: #c9a84c;
+
+  --gold: #c9a84c;
+  --gold-foreground: #0f2d48;
+  --teal: #1a4a6b;
+  --sand: #f5edd6;
+
+  --success: #059669;
+  --warning: #c9a84c;
+  --danger: #dc2626;
+  --info: #1a4a6b;
+
+  --chart-1: #0f2d48;
+  --chart-2: #1a4a6b;
+  --chart-3: #c9a84c;
+  --chart-4: #6b7a8d;
+  --chart-5: #059669;
+
+  /* Dark navy sidebar */
+  --sidebar: #0f2d48;
+  --sidebar-foreground: #d1d5db;
+  --sidebar-primary: #c9a84c;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1a3a52;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: #17324d;
+  --sidebar-ring: #c9a84c;
+}
+
+.dark {
+  --background: #0f1a26;
+  --foreground: #e8eef4;
+  --card: #172436;
+  --card-foreground: #e8eef4;
+  --popover: #172436;
+  --popover-foreground: #e8eef4;
+  --primary: #e67e22;
+  --primary-foreground: #ffffff;
+  --secondary: #1f3149;
+  --secondary-foreground: #e8eef4;
+  --muted: #1f3149;
+  --muted-foreground: #94a3b8;
+  --accent: #e67e22;
+  --accent-foreground: #ffffff;
+  --destructive: #e74c3c;
+  --destructive-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #e67e22;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
+    font-weight: 700;
+  }
+}
+
+@utility card-elevated {
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.07),
+    0 4px 16px rgba(0, 0, 0, 0.04);
+  transition:
+    box-shadow 200ms ease,
+    transform 200ms ease;
+
+  &:hover {
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.08),
+      0 8px 24px rgba(0, 0, 0, 0.06);
+  }
+}
+
+@utility page-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--color-primary);
+  letter-spacing: -0.02em;
+  position: relative;
+  padding-bottom: 10px;
+
+  &::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 40px;
+    background: var(--color-accent);
+    border-radius: 2px;
+  }
+}
+
+@utility section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--color-muted-foreground);
+}
+
+/* -------- Quote print / PDF CSS -------- */
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+
+  body.quote-viewer-open { margin: 0 !important; }
+  body.quote-viewer-open > *:not(#root) { display: none !important; }
+  body.quote-viewer-open #root *:not(.quote-print-ancestor):not(.quote-print-target-active):not(.quote-print-content) {
+    display: none !important;
+  }
+  body.quote-viewer-open #root,
+  body.quote-viewer-open .quote-print-ancestor {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    transform: none !important;
+  }
+
+  body.quote-viewer-open .quote-viewer-overlay { position: static !important; display: block !important; background: transparent !important; overflow: visible !important; }
+  body.quote-viewer-open .quote-viewer-actions,
+  body.quote-viewer-open .quote-print-target-active .no-print { display: none !important; }
+  body.quote-viewer-open .quote-print-target-active {
+    position: static !important;
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    font-size: 8pt;
+    overflow: visible !important;
+  }
+  body.quote-viewer-open .quote-print-target-active [class*="overflow"] { overflow: visible !important; max-width: none !important; }
+  body.quote-viewer-open .quote-print-target-active table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: auto !important;
+  }
+  body.quote-viewer-open .quote-print-target-active th,
+  body.quote-viewer-open .quote-print-target-active td { overflow-wrap: anywhere; }
+  body.quote-viewer-open .quote-print-target-active thead { display: table-header-group; }
+  body.quote-viewer-open .quote-print-target-active tr { break-inside: avoid; page-break-inside: avoid; }
+
+  body.quote-viewer-open .print-quotation-pages {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 3mm !important;
+    padding: 0 !important;
+  }
+  body.quote-viewer-open .print-quotation-pages > * { margin: 0 !important; min-width: 0 !important; }
+  body.quote-viewer-open .print-review-intro { order: 1; break-inside: avoid; page-break-inside: avoid; }
+  body.quote-viewer-open .print-commercial-matrix-page { order: 2; }
+  body.quote-viewer-open .print-land-review { order: 3; }
+  body.quote-viewer-open .print-accommodation-section { order: 4; }
+  body.quote-viewer-open .print-meals-section { order: 5; }
+  body.quote-viewer-open .print-commercial-matrix-page table { font-size: 7pt !important; }
+  body.quote-viewer-open .print-commercial-matrix-page th,
+  body.quote-viewer-open .print-commercial-matrix-page td,
+  body.quote-viewer-open .print-land-review th,
+  body.quote-viewer-open .print-land-review td,
+  body.quote-viewer-open .print-accommodation-section th,
+  body.quote-viewer-open .print-accommodation-section td,
+  body.quote-viewer-open .print-meals-section th,
+  body.quote-viewer-open .print-meals-section td { padding: 2px 3px !important; }
+  body.quote-viewer-open .quote-print-target-active [data-testid="consolidated-notes-v25"] { overflow: visible !important; box-shadow: none !important; }
+  body.quote-viewer-open .quote-print-target-active [data-testid="consolidated-notes-v25"] > .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  body.quote-viewer-open .quote-print-target-active [data-testid="notes-optionals-v25"],
+  body.quote-viewer-open .quote-print-target-active [data-testid="please-note-v26"] { break-inside: auto; }
+
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+}
+
+/* -------- Costing / Rate Sheet landscape print -------- */
+@page costing-landscape {
+  size: A4 landscape;
+  margin: 8mm;
+}
+
+@media print {
+  body.costing-print-open * {
+    visibility: hidden !important;
+  }
+
+  body.costing-print-open .printing-section,
+  body.costing-print-open .printing-section * {
+    visibility: visible !important;
+  }
+
+  body.costing-print-open .printing-section {
+    page: costing-landscape;
+    position: absolute !important;
+    top: 0;
+    left: 0;
+    width: 100%;
+    margin: 0 !important;
+    box-shadow: none !important;
+    font-size: 7.5pt;
+  }
+
+  body.costing-print-open .printing-section .no-print,
+  body.costing-print-open .printing-section button {
+    display: none !important;
+  }
+
+  body.costing-print-open .printing-section [class*="overflow-x-auto"],
+  body.costing-print-open .printing-section [class*="overflow-auto"] {
+    overflow: visible !important;
+  }
+
+  body.costing-print-open .printing-section .min-w-max,
+  body.costing-print-open .printing-section [class*="min-w-["] {
+    min-width: 0 !important;
+  }
+
+  body.costing-print-open .printing-section table {
+    width: 100% !important;
+    border-collapse: collapse;
+    page-break-inside: auto;
+  }
+
+  body.costing-print-open .printing-section th,
+  body.costing-print-open .printing-section td {
+    border: 0.75pt solid #222222 !important;
+    color: #000000 !important;
+    opacity: 1 !important;
+  }
+
+  body.costing-print-open .printing-section thead {
+    display: table-header-group;
+  }
+
+  body.costing-print-open .printing-section tr {
+    page-break-inside: avoid;
+  }
+
+  /* Stack Land Part and Hotels & Meals vertically for print (side-by-side on screen). */
+  body.costing-print-open .printing-section .print-stack-wrap,
+  body.costing-print-open .printing-section .print-stack {
+    display: block !important;
+    overflow: visible !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    gap: 0 !important;
+  }
+
+  body.costing-print-open .printing-section .print-stack > * {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    float: none !important;
+    margin: 0 0 6mm 0 !important;
+  }
+
+  body.costing-print-open .printing-section .print-stack > * + * {
+    break-before: auto !important;
+    page-break-before: auto !important;
+  }
+
+  body.costing-print-open .printing-section .print-stack > * {
+    break-inside: auto;
+  }
+}

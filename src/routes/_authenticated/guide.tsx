@@ -57,7 +57,9 @@ function GuidePage() {
   const access = useAccessProfile();
   const data = useDB();
   const cities = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");

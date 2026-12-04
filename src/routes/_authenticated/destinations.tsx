@@ -48,11 +48,14 @@ function DestinationsPage() {
   const readOnly = !access.canManageCostingMasters;
   const data = useDB();
   const cities = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as DestinationCity & { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");
   const [tourSearch, setTourSearch] = useState("");
+  // Archived Tours remain in the audit/history database, not in the normal master UI.
   const [showArchivedTours, setShowArchivedTours] = useState(false);
   const [excelOpen, setExcelOpen] = useState(false);
 
@@ -103,13 +106,32 @@ function DestinationsPage() {
     data.destination_tours.filter((t) => t.city_id === cityId && !t.archived_at).length;
 
   async function deleteCity(c: DestinationCity) {
-    if (!confirm(`Delete "${c.name}"?\n\nThis will remove the city from Entrances and Guide.`))
+    if (readOnly) {
+      toast.error("Only an active linked Super Admin can remove destinations.");
       return;
+    }
+    if (import.meta.env.VITE_ENABLE_DESTINATION_BULK_DELETE !== "true" ||
+        import.meta.env.VITE_ENABLE_DESTINATION_ARCHIVE !== "true" ||
+        !isVerifiedBulkMutationTarget()) {
+      toast.error(getBulkMutationTargetFailureReason() ?? "Destination deletion is not approved in this build.");
+      return;
+    }
+    if (masterSync.status !== "ready") {
+      toast.error(`Master synchronization is ${masterSync.status}. Refresh before deleting a city.`);
+      return;
+    }
+    const linked = data.destination_tours.filter((tour) => tour.city_id === c.id);
+    const active = linked.filter((tour) => !tour.archived_at);
+    if (active.length) {
+      toast.error(`First remove the ${active.length} active Tour(s) from ${c.name}, then delete the City.`, { duration: 9000 });
+      return;
+    }
+    const confirmation = `DELETE CITY ${c.name} AND ${linked.length} ARCHIVED TOURS`;
     try {
-      await destinationsRemote.deleteCity(c.id);
-      toast.success("City deleted.");
-    } catch (e) {
-      toast.error((e as Error).message);
+      const result = await destinationsRemote.deleteCity(c.id, confirmation);
+      toast.success(`${c.name} removed from active CRM. ${result.deletedTours} historical Tour(s) and their Codes preserved. Audit #${result.cityAuditId}.`, { duration: 9000 });
+    } catch (error) {
+      toast.error((error as Error).message, { duration: 12000 });
     }
   }
   function deleteTour(t: DestinationTour) {
@@ -323,9 +345,13 @@ function DestinationsPage() {
               <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b">
                 <div>
                   <div className="font-semibold">Tours in {selectedCity.name}</div>
-                  <div className="text-xs text-muted-foreground">{allCityTours.length} active · {archivedCityTours.length} archived</div>
+                  <div className="text-xs text-muted-foreground">{allCityTours.length} active / {archivedCityTours.length} archived</div>
                 </div>
-                <Button size="sm" variant={showArchivedTours ? "default" : "outline"} onClick={() => { setShowArchivedTours(!showArchivedTours); selection.clear(); }}>
+                <Button
+                  size="sm"
+                  variant={showArchivedTours ? "default" : "outline"}
+                  onClick={() => { setShowArchivedTours(!showArchivedTours); setTourSearch(""); selection.clear(); }}
+                >
                   {showArchivedTours ? "Show Active Tours" : `Archived Tours (${archivedCityTours.length})`}
                 </Button>
                 <Input
@@ -348,6 +374,16 @@ function DestinationsPage() {
                 {!readOnly && !showArchivedTours && (
                   <Button size="sm" variant="outline" onClick={() => openArchiveDialog(allCityTours, false)} disabled={allCityTours.length === 0}>
                     Delete All Tours in {selectedCity.name}
+                  </Button>
+                )}
+                {!readOnly && showArchivedTours && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!archiveEnabled || archivedCityTours.length === 0 || archivedCityTours.length > 200}
+                    onClick={() => openArchiveDialog(archivedCityTours, true)}
+                  >
+                    Restore All Archived Tours in {selectedCity.name}
                   </Button>
                 )}
               </div>
@@ -391,7 +427,7 @@ function DestinationsPage() {
                         <TableCell>{!showArchivedTours && <Checkbox aria-label={`Select ${t.title}`} checked={selection.selected.has(t.id)} onCheckedChange={() => selection.toggle(t.id)} />}</TableCell>
                         <TableCell className="font-mono text-xs font-semibold">{tourCodeOf(t)}</TableCell>
                         <TableCell className="font-medium">{t.title}</TableCell>
-                        <TableCell className="text-muted-foreground text-xs max-w-xl">
+                        <TableCell className="text-muted-foreground text-xs max-w-xl whitespace-pre-wrap break-words leading-relaxed">
                           {t.description || "—"}
                         </TableCell>
                         <TableCell className="text-right">
@@ -663,13 +699,6 @@ function CityDialog({
         notify.info("Destination Updated", `${n} updated.`);
         onSaved(editing.id);
       } else {
-        const exists = db
-          .get()
-          .destination_cities.some((c) => c.name.toLowerCase() === n.toLowerCase());
-        if (exists) {
-          setSaving(false);
-          return toast.error("City already exists.");
-        }
         const id = await destinationsRemote.addCity(n);
         toast.success("City added.");
         notify.success("Destination Added", `${n} has been added.`);
@@ -727,7 +756,7 @@ function TourDialog({
   cityId: string;
 }) {
   // Off until the allocator migration and API authorization pass controlled staging verification.
-  const automaticTourCodes = import.meta.env.VITE_ENABLE_TOUR_CODE_ALLOCATOR === "true";
+  const automaticTourCodes = true; // CRM v6.1 allocator: newly added Tour Codes are always generated by database
   const [tourCode, setTourCode] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -810,7 +839,7 @@ function TourDialog({
               value={automaticTourCodes && !editing ? "Automatically Generated" : tourCode}
               onChange={(e) => setTourCode(e.target.value.toUpperCase())}
               placeholder="e.g. AM-HDCT"
-              disabled={automaticTourCodes && !editing}
+              disabled={automaticTourCodes}
             />
             {editing && <p className="mt-1 text-xs text-muted-foreground">Changing a code preserves the Tour UUID and relationships. The former code remains reserved for historical lookup.</p>}
           </div>
