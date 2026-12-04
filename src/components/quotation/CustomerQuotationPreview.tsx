@@ -17,22 +17,16 @@ interface Props {
 }
 
 const PRINTABLE_A4_LANDSCAPE = { width: 1085, height: 756 };
-const TRIP_LAND_HEIGHT_SAFETY = 0.96;
 const PRINT_FIT_SELECTOR = ".print-trip-land-page, .print-commercial-matrix-page";
 
 function preparePrintFit() {
   document.querySelectorAll<HTMLElement>(PRINT_FIT_SELECTOR).forEach((section) => {
     section.style.removeProperty("--print-fit-scale");
     const contentWidth = Math.max(section.scrollWidth, section.getBoundingClientRect().width);
-    const contentHeight = Math.max(section.scrollHeight, section.getBoundingClientRect().height);
-    const availableHeight =
-      PRINTABLE_A4_LANDSCAPE.height *
-      (section.classList.contains("print-trip-land-page") ? TRIP_LAND_HEIGHT_SAFETY : 1);
-    const scale = Math.min(
-      PRINTABLE_A4_LANDSCAPE.width / Math.max(1, contentWidth),
-      availableHeight / Math.max(1, contentHeight),
-      1,
-    );
+    // Fit wide costing columns to landscape paper width only. Scaling a complete
+    // multi-section review to one sheet height made every row unreadably small.
+    // Normal browser pagination now carries remaining rows to subsequent pages.
+    const scale = Math.min(PRINTABLE_A4_LANDSCAPE.width / Math.max(1, contentWidth), 1);
     const fittedScale = Math.max(0.1, scale);
     section.style.setProperty("--print-fit-scale", String(fittedScale));
     section.dataset.printFitScale = fittedScale.toFixed(4);
