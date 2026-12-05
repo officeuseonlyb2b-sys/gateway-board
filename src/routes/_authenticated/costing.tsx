@@ -104,9 +104,11 @@ import {
   type Agent,
   type ProgramRoutingRow,
 } from "@/lib/wizard/agents-store";
-import { listCloudRoutingProgrammes, syncRoutingToCloud } from "@/lib/crm-routing-registry";
+import { listCloudRoutingProgrammes, listCloudRoutings, syncRoutingToCloud } from "@/lib/crm-routing-registry";
 import {
   customizedRoutingSaveErrors,
+  newProgrammeRoutingIdentity,
+  resolveProgrammeForNewRouting,
   saveCustomizedRoutingToItineraryMaster,
 } from "@/lib/wizard/customized-routing-save";
 import { setItineraryCloudSyncStatus } from "@/lib/itineraries-store";
@@ -977,10 +979,15 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
       toast.error(errors.join(" "));
       return;
     }
-    if (!window.confirm("Save this routing as a canonical Programme and create or link its Itinerary Master draft? This does not complete Brochure Costing or publish anything.")) return;
-
     routingSaveInFlightRef.current = true;
     try {
+      const code = (latest.new_program_code || latest.program_code || "").trim().toUpperCase();
+      const name = (latest.new_program_name || latest.program_name || "").trim();
+      if (!code || !name) throw new Error("Programme Code and Programme Name are required before saving a routing.");
+      const cloudRoutings = await listCloudRoutings(true);
+      resolveProgrammeForNewRouting(latest, getPrograms(), cloudRoutings);
+      if (!window.confirm(`Save a new routing for ${name} (${code}) to Itinerary Master? This does not publish anything; existing quotations and routing snapshots remain unchanged.`)) return;
+      const programmeIdentity = newProgrammeRoutingIdentity(latest);
       flushDraftPersistence();
       let sourceQuotationId =
         currentDraftId || `routing-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}`;
@@ -995,6 +1002,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         dbData.cities,
         access.employee?.name || user?.name || "Quotation author",
         sourceQuotationId,
+        programmeIdentity,
       );
       await setItineraryCloudSyncStatus(result.itinerary.id, "Local Saved");
       try {
@@ -1016,7 +1024,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         throw new Error(`Local Saved · Quotation association failed; CRM Cloud sync was not attempted: ${message}`);
       }
       try {
-        await syncRoutingToCloud(result.itinerary);
+        await syncRoutingToCloud(result.itinerary, undefined, true);
         await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced");
       } catch (error) {
         // Local routing remains saved, but cannot be represented as shared

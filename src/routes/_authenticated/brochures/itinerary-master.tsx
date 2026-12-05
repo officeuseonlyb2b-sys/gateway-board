@@ -21,9 +21,9 @@ import {
   type ItineraryRecord,
   type ItineraryRoutingSnapshot,
 } from "@/lib/itineraries-store";
-import { usePrograms } from "@/lib/wizard/agents-store";
+import { getPrograms, usePrograms } from "@/lib/wizard/agents-store";
 import { emptyDraft, type QuoteDraft, type RoutingDay } from "@/lib/wizard/types";
-import { saveManualRoutingToItineraryMaster } from "@/lib/wizard/customized-routing-save";
+import { newProgrammeRoutingIdentity, resolveProgrammeForNewRouting, saveManualRoutingToItineraryMaster } from "@/lib/wizard/customized-routing-save";
 import { listCloudRoutings, setCloudRoutingActive, syncRoutingToCloud, toCloudProgramme, type CloudRouting } from "@/lib/crm-routing-registry";
 import { CustomizedRoutingEditor } from "@/routes/_authenticated/costing";
 import { toast } from "sonner";
@@ -78,7 +78,7 @@ function ManualRoutingForm({ draft, set, cities, editing, saving, onSave, onCanc
   );
   return <Card className="mb-4 border-primary/30 p-4 shadow-sm">
     <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
-      <div><h2 className="font-semibold">{editing ? "Edit Manual Routing" : "Create Manual Routing"}</h2><p className="text-xs text-muted-foreground">This saves only a canonical Programme routing to Itinerary Master. It never creates a quotation, costing snapshot, or portal publication.</p></div>
+      <div><h2 className="font-semibold">{editing ? "Edit Manual Routing" : "Create Manual Routing"}</h2><p className="text-xs text-muted-foreground">Programme Codes already present in the cloud registry remain reserved. Choose a different code for a new routing.</p></div>
       <Button type="button" variant="ghost" size="sm" onClick={onCancel}><X className="mr-1 h-4 w-4" />Cancel</Button>
     </div>
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
@@ -138,24 +138,37 @@ function ItineraryMasterPage() {
   }, [db.cities, newManualDraft]);
   const updateManualDraft = useCallback((patch: Partial<QuoteDraft>) => setManualDraft((current) => current ? { ...current, ...patch } : current), []);
   const saveManualRouting = useCallback(async () => {
-    if (!manualDraft) return;
+    if (!manualDraft || savingManual) return;
     setSavingManual(true);
     try {
-      const result = await saveManualRoutingToItineraryMaster(manualDraft, db.cities, user?.name || "Manual routing author", editingManualId);
+      const newCode = (manualDraft.new_program_code || manualDraft.program_code || "").trim().toUpperCase(); const newName = (manualDraft.new_program_name || manualDraft.program_name || "").trim();
+      if (!editingManualId && (!newCode || !newName)) throw new Error("Programme Code and Programme Name are required before saving a routing.");
+      const cloudRoutings = await listCloudRoutings(true);
+      const editingRecord = editingManualId ? records.find((record) => record.id === editingManualId) : undefined;
+      const editingCloudRoute = editingRecord ? cloudRoutings.find((row) => row.programme_id === editingRecord.programmeId) : undefined;
+      if (editingManualId && (!editingCloudRoute || !editingCloudRoute.active)) throw new Error("This Manual Routing is no longer active in CRM Cloud. Refresh the Itinerary Master before editing.");
+      let programmeIdentity = editingCloudRoute ? toCloudProgramme(editingCloudRoute) : undefined;
+      if (!editingManualId) {
+        resolveProgrammeForNewRouting(manualDraft, getPrograms(), cloudRoutings);
+        if (!window.confirm(`Save a new routing for ${newName} (${newCode}) to Itinerary Master? Existing quotations and browser-saved routing snapshots will remain unchanged.`)) return;
+        programmeIdentity = newProgrammeRoutingIdentity(manualDraft);
+      }
+      if (!programmeIdentity) throw new Error("The existing Programme routing could not be verified in CRM Cloud.");
+      const result = await saveManualRoutingToItineraryMaster(manualDraft, db.cities, user?.name || "Manual routing author", editingManualId, programmeIdentity);
       await setItineraryCloudSyncStatus(result.itinerary.id, "Local Saved");
-      try { await syncRoutingToCloud(result.itinerary); await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced"); }
+      try { await syncRoutingToCloud(result.itinerary, editingManualId ? records.find((record) => record.id === editingManualId)?.cloudSyncedAt : undefined, true); await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced"); }
       catch (error) { const message = error instanceof Error ? error.message : "CRM Cloud did not confirm the routing."; await setItineraryCloudSyncStatus(result.itinerary.id, "Sync Failed", message); throw new Error(`Local Saved · Sync Failed: ${message}`); }
       await refreshCloud(); setExpandedId(result.itinerary.id); setManualDraft(null); setEditingManualId(undefined);
       toast.success(editingManualId ? "Local Saved · Cloud Synced." : "Local Saved · Cloud Synced.");
     } catch (error) { toast.error(error instanceof Error ? error.message : "Manual routing could not be saved."); }
     finally { setSavingManual(false); }
-  }, [db.cities, editingManualId, manualDraft, refreshCloud, user?.name]);
+  }, [db.cities, editingManualId, manualDraft, records, refreshCloud, savingManual, user?.name]);
   const syncExisting = useCallback(async () => {
     setSyncingExisting(true);
     try {
       const local = explicitlySavedRoutingItineraries(await listItineraries()).filter((record) => record.cloudSyncStatus !== "Cloud Synced");
       if (!local.length) { toast.message("No explicitly saved local routings are available to sync."); return; }
-      for (const record of local) { await setItineraryCloudSyncStatus(record.id, "Local Saved"); try { await syncRoutingToCloud(record); await setItineraryCloudSyncStatus(record.id, "Cloud Synced"); } catch (error) { await setItineraryCloudSyncStatus(record.id, "Sync Failed", error instanceof Error ? error.message : "Cloud sync failed."); throw error; } }
+      for (const record of local) { if (!window.confirm(`Reuse registered Programme “${record.programmeName}” (${record.programmeCode}) and sync this routing?`)) continue; await setItineraryCloudSyncStatus(record.id, "Local Saved"); try { await syncRoutingToCloud(record, undefined, true); await setItineraryCloudSyncStatus(record.id, "Cloud Synced"); } catch (error) { await setItineraryCloudSyncStatus(record.id, "Sync Failed", error instanceof Error ? error.message : "Cloud sync failed."); throw error; } }
       await refreshCloud();
       toast.success(`${local.length} local routing${local.length === 1 ? "" : "s"} verified and Cloud Synced.`);
     } catch (error) { toast.error(`Sync Failed: ${error instanceof Error ? error.message : "CRM Cloud did not confirm the routing."}`); }

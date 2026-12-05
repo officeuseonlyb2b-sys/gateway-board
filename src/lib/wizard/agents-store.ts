@@ -205,18 +205,18 @@ function normalizeProgram(
 }
 
 function mergeImportedPrograms(existing: SavedProgram[]) {
-  const byCode = new Map(
-    existing.map((program) => [program.code.toUpperCase(), normalizeProgram(program)]),
-  );
+  // Stable Programme IDs are identity. A same-code/different-ID local row is
+  // a reconciliation conflict, not permission to overwrite the browser copy.
+  const byId = new Map(existing.map((program) => [program.id, normalizeProgram(program)]));
   for (const imported of seedPrograms()) {
-    const current = byCode.get(imported.code);
+    const current = byId.get(imported.id);
     const shouldRefreshImportedRouting =
       current &&
       current.routing.length === 0 &&
       imported.routing.length > 0 &&
       (current.source === "Excel Import" || current.source === "Query History");
-    byCode.set(
-      imported.code,
+    byId.set(
+      imported.id,
       current
         ? normalizeProgram({
             ...imported,
@@ -228,7 +228,9 @@ function mergeImportedPrograms(existing: SavedProgram[]) {
         : imported,
     );
   }
-  return [...byCode.values()].sort((left, right) => left.code.localeCompare(right.code));
+  return [...byId.values()].sort((left, right) =>
+    left.code.localeCompare(right.code) || left.id.localeCompare(right.id),
+  );
 }
 
 function readAgents(): Agent[] {
@@ -293,9 +295,25 @@ function persistAgents(list: Agent[]) {
 export function addProgram(p: Omit<SavedProgram, "id"> & { id?: string }): SavedProgram {
   const np = normalizeProgram({ ...p, id: p.id || p.code });
   const list = readPrograms();
-  const existing = list.findIndex((program) => program.code === np.code);
-  if (existing >= 0) list[existing] = { ...list[existing], ...np, updated_at: nowIso() };
-  else list.push({ ...np, created_at: np.created_at || nowIso(), updated_at: nowIso() });
+  const existingById = list.findIndex((program) => program.id === np.id);
+  const existingActiveCode = list.findIndex((program) =>
+    program.code.trim().toUpperCase() === np.code.trim().toUpperCase() && program.status !== "Archived",
+  );
+  const existing = existingById >= 0 ? existingById : existingActiveCode;
+  if (existing >= 0) {
+    if (list[existing].code.trim().toUpperCase() !== np.code.trim().toUpperCase()) {
+      throw new Error(`Stable Programme ID ${np.id} cannot change from code ${list[existing].code} to ${np.code}.`);
+    }
+    if (list[existing].status === "Archived" && np.status !== "Archived") {
+      throw new Error(`Archived Programme identity ${np.id} requires the explicit recovery workflow; generic save cannot reactivate it.`);
+    }
+    if (list[existing].id !== np.id) {
+      throw new Error(`Programme Code ${np.code} already belongs to stable ID ${list[existing].id}. Refresh and reconcile before saving.`);
+    }
+    list[existing] = { ...list[existing], ...np, updated_at: nowIso() };
+  } else {
+    list.push({ ...np, created_at: np.created_at || nowIso(), updated_at: nowIso() });
+  }
   localStorage.setItem(PROGRAMS_KEY, JSON.stringify(list));
   refreshP();
   programListeners.forEach((l) => l());
@@ -317,6 +335,30 @@ export function getPrograms(): SavedProgram[] {
   return readPrograms();
 }
 
+/** Removes only this browser's active-master copy after the authoritative retirement succeeds.
+ * Quotation and itinerary snapshots live in separate stores and are intentionally untouched. */
+/** Refresh only one Programme Code after its cloud ownership has changed.
+ * Historical routing and quotation snapshots are stored elsewhere and remain untouched. */
+export function refreshLocalProgrammeCodeOwnership(
+  code: string,
+  retiredProgrammeId: string,
+  currentCloudOwnerId?: string | null,
+): void {
+  const normalizedCode = code.trim().toUpperCase();
+  if (!normalizedCode || !retiredProgrammeId) return;
+  const list = readPrograms();
+  const next = list.map((program) => {
+    if (program.code.trim().toUpperCase() !== normalizedCode || program.id === currentCloudOwnerId || program.status !== "Active") return program;
+    if (program.id !== retiredProgrammeId && currentCloudOwnerId === undefined) return program;
+    return { ...program, status: "Archived" as const, updated_at: nowIso() };
+  });
+  localStorage.setItem(PROGRAMS_KEY, JSON.stringify(next));
+  localStorage.setItem(PROGRAMS_DATASET_KEY, PROGRAM_MASTER_DATASET_ID);
+  refreshP();
+  programListeners.forEach((listener) => listener());
+}
+
+/** Archive only the reviewed identity; preserve its stable ID and all snapshots. */
 function refreshA() {
   agentCache = readAgents();
   aInit = true;

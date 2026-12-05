@@ -458,6 +458,28 @@ try {
     program_code: "MANUAL-AGRA-901",
     new_program_code: "MANUAL-AGRA-901",
   };
+  const retainedProgramme = programsStore.getPrograms().find((item) => item.code === "EMPRT05");
+  assert.ok(retainedProgramme, "The imported Programme remains in its local cache.");
+  const reusedDraft = { ...manualRoutingDraft, program_name: retainedProgramme.name, new_program_name: retainedProgramme.name, program_code: retainedProgramme.code, new_program_code: retainedProgramme.code };
+  const unchangedMaster = structuredClone(retainedProgramme);
+  assert.equal(routingSave.resolveProgrammeForNewRouting(reusedDraft, [retainedProgramme], []), undefined, "stale local Programme rows do not claim a code absent from the cloud routing registry");
+  const activeCloudRow = { programme_id: retainedProgramme.id, programme_code: retainedProgramme.code, programme_name: retainedProgramme.name, active: true };
+  const inactiveCloudRow = { ...activeCloudRow, active: false };
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting(reusedDraft, [], [activeCloudRow]), /already occupied by active routing/i);
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting(reusedDraft, [], [inactiveCloudRow]), /already occupied by inactive routing/i);
+  const freshProgramme = routingSave.newProgrammeRoutingIdentity(reusedDraft);
+  assert.ok(freshProgramme.id && freshProgramme.id !== freshProgramme.code, "new routes get a fresh stable ID independent of Programme Code");
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting({ ...reusedDraft, new_program_name: "Different owner" }, [], [activeCloudRow]), /already occupied by active routing/i);
+  const reusedManual = await routingSave.saveManualRoutingToItineraryMaster(reusedDraft, routeCities, "Test", undefined, retainedProgramme);
+  assert.equal(reusedManual.program.id, retainedProgramme.id);
+  assert.equal(reusedManual.itinerary.routingSnapshot.routing[1].program_text, "Day 1 route");
+  assert.deepEqual(programsStore.getPrograms().find((item) => item.code === retainedProgramme.code), unchangedMaster);
+  const quoteOwner = { ...retainedProgramme, id: "TEST-REUSE-QUOTE", code: "TEST-REUSE-QUOTE", name: "Reusable quote programme" };
+  programsStore.addProgram(quoteOwner);
+  const quoteReuseDraft = { ...manualRoutingDraft, program_name: quoteOwner.name, new_program_name: quoteOwner.name, program_code: quoteOwner.code, new_program_code: quoteOwner.code };
+  const reusedQuote = await routingSave.saveCustomizedRoutingToItineraryMaster(quoteReuseDraft, routeCities, "Test", "QUOTE-REUSE-TEST", quoteOwner);
+  assert.equal(reusedQuote.itinerary.programmeId, quoteOwner.id);
+  assert.equal(reusedQuote.programCreated, true, "the first explicit routing creates an Itinerary Master record for the Programme");
   const manualSaved = await routingSave.saveManualRoutingToItineraryMaster(manualRoutingDraft, routeCities, "Manual Test User");
   assert.equal(manualSaved.itinerary.sourceQuotationId, "", "Manual routing has no quotation link.");
   assert.equal(manualSaved.itinerary.routingSnapshot.sourceType, "manual", "Manual routing is explicitly identified without pretending to be a quote.");
@@ -482,6 +504,55 @@ try {
     /already linked|already belongs/i,
     "Duplicate Programme Codes never overwrite an existing routing identity.",
   );
+
+  const retiredCode = "TEST-RECREATE-01";
+  const retiredName = "Kingdom Of Mahakaal";
+  const retiredId = "retired-test-programme-id";
+  const staleLocal = { ...savedRouting.program, id: retiredId, code: retiredCode, name: retiredName, status: "Active" };
+  globalThis.localStorage.setItem("mp_tourism_programs", JSON.stringify([...programsStore.getPrograms(), staleLocal]));
+  const oldSnapshot = {
+    ...savedRouting.itinerary,
+    id: "historical-retired-route",
+    title: retiredName,
+    code: retiredCode,
+    programmeId: retiredId,
+    programmeName: retiredName,
+    programmeCode: retiredCode,
+    sourceQuotationId: "historical-retired-quote",
+    routingSnapshot: {
+      ...savedRouting.itinerary.routingSnapshot,
+      programmeId: retiredId,
+      programmeName: retiredName,
+      programmeCode: retiredCode,
+      sourceQuotationId: "historical-retired-quote",
+    },
+  };
+  await store.saveItinerary(oldSnapshot, { replaceRoutingSnapshot: true });
+  const recreationDraft = {
+    ...customDraft,
+    program_name: retiredName,
+    program_code: retiredCode,
+    new_program_name: retiredName,
+    new_program_code: retiredCode,
+  };
+  assert.equal(routingSave.resolveProgrammeForNewRouting(recreationDraft, programsStore.getPrograms(), []), undefined, "a deleted routing code is absent from current ownership despite stale local/history records");
+  const beforeTargetedRefresh = routingSave.newProgrammeRoutingIdentity(recreationDraft);
+  const freshId = beforeTargetedRefresh.id;
+  assert.notEqual(freshId, retiredId, "the new route receives a fresh stable ID rather than reusing the retired one");
+  programsStore.refreshLocalProgrammeCodeOwnership(retiredCode, retiredId, null);
+  assert.equal(programsStore.getPrograms().find((item) => item.id === retiredId)?.status, "Archived", "targeted refresh retires the stale local master");
+  const recreatedRouting = await routingSave.saveCustomizedRoutingToItineraryMaster(
+    recreationDraft,
+    routeCities,
+    "Programme recreation regression",
+    "new-recreation-quote",
+    beforeTargetedRefresh,
+  );
+  assert.equal(recreatedRouting.program.id, freshId, "same-code and same-name recreation uses a fresh stable Programme ID");
+  assert.equal(recreatedRouting.programCreated, true);
+  const preservedRetiredRoute = (await store.listItineraries()).find((item) => item.id === oldSnapshot.id);
+  assert.equal(preservedRetiredRoute.routingSnapshot.programmeId, retiredId, "the retired IndexedDB route snapshot is preserved unchanged");
+  assert.equal(recreatedRouting.itinerary.routingSnapshot.programmeId, freshId, "the new route snapshot points to the fresh identity");
 
   const costingSource = await fs.readFile("src/routes/_authenticated/costing.tsx", "utf8");
   const stepFourSource = costingSource.slice(costingSource.indexOf("function Step4("), costingSource.indexOf("export function CustomizedRoutingEditor"));

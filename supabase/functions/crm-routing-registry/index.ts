@@ -10,5 +10,63 @@ Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Res
   if (body.action === "list") { const query = access.admin.from("crm_routing_registry").select("*").order("programme_code"); if (!Boolean(payload.includeInactive) || access.employee.role !== "Super Admin") query.eq("active", true); const result = await query; if (result.error) throw result.error; return json({ routings: result.data }); }
   if (access.employee.role !== "Super Admin") return json({ error: "Only an active linked Super Admin may change CRM routings." }, 403);
   if (body.action === "set_active") { const id = text(payload.programmeId, 120), expected = text(payload.expectedUpdatedAt, 64); if (!id || typeof payload.active !== "boolean" || !expected) return json({ error: "Programme ID, desired status and current version are required." }, 400); const updated = await access.admin.from("crm_routing_registry").update({ active: payload.active, updated_by: access.user.id }).eq("programme_id", id).eq("updated_at", expected).select().maybeSingle(); if (updated.error) throw updated.error; if (!updated.data) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409); return json({ routing: updated.data }); }
-  if (body.action !== "sync") return json({ error: "Invalid routing action." }, 400); const checked = validate(payload); const identity = { programme_id: text(payload.programmeId, 120), programme_code: text(payload.programmeCode, 80), programme_name: text(payload.programmeName, 240), itinerary_id: text(payload.itineraryId, 160), start_city: text(payload.startCity, 160), end_city: text(payload.endCity, 160), routing_fingerprint: text(payload.routingFingerprint, 256) }; const found = await access.admin.from("crm_routing_registry").select("*").or(`programme_id.eq.${identity.programme_id},programme_code.eq.${identity.programme_code},itinerary_id.eq.${identity.itinerary_id}`); if (found.error) throw found.error; if (found.data?.some((row) => row.programme_id !== identity.programme_id || row.programme_code !== identity.programme_code || row.itinerary_id !== identity.itinerary_id)) return json({ error: "Conflicting Programme identity already exists in CRM Cloud." }, 409); const existing = found.data?.[0]; const expected = payload.expectedUpdatedAt == null ? "" : text(payload.expectedUpdatedAt, 64); if (existing && (!expected || existing.updated_at !== expected)) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409); const values = { ...identity, ...checked, active: existing?.active ?? true, updated_by: access.user.id }; const write = existing ? await access.admin.from("crm_routing_registry").update(values).eq("programme_id", identity.programme_id).eq("updated_at", expected).select().maybeSingle() : await access.admin.from("crm_routing_registry").insert({ ...values, created_by: access.user.id }).select().maybeSingle(); if (write.error) throw write.error; if (!write.data) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409); const readback = await access.admin.from("crm_routing_registry").select("*").eq("programme_id", identity.programme_id).eq("routing_fingerprint", identity.routing_fingerprint).single(); if (readback.error || !readback.data) throw new Error("CRM Cloud write could not be verified."); return json({ routing: readback.data });
-} catch (error) { return json({ error: error instanceof Error ? error.message : "CRM Cloud routing request failed." }, 400); } });
+  if (body.action !== "sync") return json({ error: "Invalid routing action." }, 400);
+  const checked = validate(payload);
+  const identity = {
+    programme_id: text(payload.programmeId, 120),
+    programme_code: text(payload.programmeCode, 80).toUpperCase(),
+    programme_name: text(payload.programmeName, 240),
+    itinerary_id: text(payload.itineraryId, 160),
+    start_city: text(payload.startCity, 160),
+    end_city: text(payload.endCity, 160),
+    routing_fingerprint: text(payload.routingFingerprint, 256),
+  };
+  const expected = payload.expectedUpdatedAt == null ? "" : text(payload.expectedUpdatedAt, 64);
+  const allRows = [];
+  for (let offset = 0; ; offset += 1000) {
+    const page = await access.admin.from("crm_routing_registry").select("*").range(offset, offset + 999);
+    if (page.error) throw page.error;
+    allRows.push(...(page.data || []));
+    if ((page.data || []).length < 1000) break;
+  }
+  const codeKey = (value: string) => value.trim().toUpperCase();
+  const byId = allRows.find((row) => row.programme_id === identity.programme_id);
+  const codeOwners = allRows.filter((row) => codeKey(row.programme_code) === identity.programme_code);
+  const itineraryOwners = allRows.filter((row) => row.itinerary_id === identity.itinerary_id);
+  const codeOwner = codeOwners.find((row) => row.programme_id !== identity.programme_id);
+  if (codeOwner) {
+    return json({ error: `Programme Code ${identity.programme_code} is already occupied by ${codeOwner.programme_name} (${codeOwner.programme_id}). Choose a different code; no existing routing was changed.` }, 409);
+  }
+  const itineraryOwner = itineraryOwners.find((row) => row.programme_id !== identity.programme_id);
+  if (itineraryOwner) return json({ error: `Itinerary ID ${identity.itinerary_id} is already linked to another Programme. No existing routing was changed.` }, 409);
+  if (byId && (codeKey(byId.programme_code) !== identity.programme_code || byId.itinerary_id !== identity.itinerary_id)) {
+    return json({ error: "Programme identity does not match the existing routing. No existing routing was changed." }, 409);
+  }
+  if (byId && !byId.active) return json({ error: `Programme Code ${identity.programme_code} is occupied by an inactive routing. Choose a different code; no existing routing was changed.` }, 409);
+  if (byId && (!expected || byId.updated_at !== expected)) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409);
+  if (!byId && expected) return json({ error: "Routing no longer exists; refresh before retrying." }, 409);
+  const values = { ...identity, ...checked, active: true, updated_by: access.user.id };
+  const write = byId
+    ? await access.admin.from("crm_routing_registry").update(values).eq("programme_id", identity.programme_id).eq("updated_at", expected).select().maybeSingle()
+    : await access.admin.from("crm_routing_registry").insert({ ...values, created_by: access.user.id }).select().maybeSingle();
+  if (write.error) {
+    const duplicate = write.error.code === "23505";
+    const message = duplicate
+      ? `Programme Code ${identity.programme_code} or Itinerary ID is already occupied. Choose a different code; no existing routing was changed.`
+      : write.error.message;
+    return json({ error: message }, duplicate || write.error.code === "40001" ? 409 : 400);
+  }
+  if (!write.data) return json({ error: "Routing changed before save; refresh and retry." }, 409);
+  const readback = await access.admin.from("crm_routing_registry").select("*").eq("programme_id", identity.programme_id).eq("routing_fingerprint", identity.routing_fingerprint).single();
+  if (readback.error || !readback.data) throw new Error("CRM Cloud write could not be verified.");
+  return json({ routing: readback.data });
+} catch (error) {
+  const record = error && typeof error === "object" ? error as { message?: unknown; code?: unknown } : undefined;
+  const message = error instanceof Error
+    ? error.message
+    : typeof record?.message === "string"
+      ? record.message
+      : "CRM Cloud routing request failed.";
+  const status = record?.code === "40001" || record?.code === "23505" ? 409 : 400;
+  return json({ error: message }, status);
+} });

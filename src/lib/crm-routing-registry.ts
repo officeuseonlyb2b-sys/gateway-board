@@ -47,5 +47,12 @@ async function invoke(action: "list" | "sync" | "set_active", payload?: unknown)
 }
 export async function listCloudRoutings(includeInactive = false): Promise<CloudRouting[]> { const data = await invoke("list", { includeInactive }); return (data?.routings || []) as CloudRouting[]; }
 export async function listCloudRoutingProgrammes(): Promise<SavedProgram[]> { return (await listCloudRoutings()).map(toCloudProgramme); }
-export async function syncRoutingToCloud(record: ItineraryRecord, expectedUpdatedAt?: string): Promise<CloudRouting> { const snapshot = record.routingSnapshot; if (!snapshot) throw new Error("A complete local routing snapshot is required before cloud sync."); const data = await invoke("sync", { itineraryId: record.id, programmeId: snapshot.programmeId, programmeCode: snapshot.programmeCode, programmeName: snapshot.programmeName, nights: snapshot.nights, days: snapshot.daysCount, startCity: snapshot.startCity, endCity: snapshot.endCity, routing: snapshot.routing, routingFingerprint: snapshot.routingFingerprint, expectedUpdatedAt }); return data.routing as CloudRouting; }
+export async function syncRoutingToCloud(record: ItineraryRecord, expectedUpdatedAt?: string, reuseConfirmed = false): Promise<CloudRouting> {
+  const snapshot = record.routingSnapshot;
+  if (!snapshot) throw new Error("A complete local routing snapshot is required before cloud sync.");
+  const payload = { itineraryId: record.id, programmeId: snapshot.programmeId, programmeCode: snapshot.programmeCode, programmeName: snapshot.programmeName, nights: snapshot.nights, days: snapshot.daysCount, startCity: snapshot.startCity, endCity: snapshot.endCity, routing: snapshot.routing, routingFingerprint: snapshot.routingFingerprint, reuseConfirmed, expectedUpdatedAt };
+  const data = await invoke("sync", payload);
+  if (!data?.routing) throw new Error("CRM Cloud did not return a saved routing.");
+  return data.routing as CloudRouting;
+}
 export async function setCloudRoutingActive(programmeId: string, active: boolean, expectedUpdatedAt: string): Promise<CloudRouting> { const data = await invoke("set_active", { programmeId, active, expectedUpdatedAt }); return data.routing as CloudRouting; }
