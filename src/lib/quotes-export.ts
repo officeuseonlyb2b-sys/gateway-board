@@ -79,6 +79,24 @@ export function exportQuoteExcel(q: SavedQuote): void {
   const ws2 = XLSX.utils.aoa_to_sheet(daywiseAOA(q));
   XLSX.utils.book_append_sheet(wb, ws2, "Day-wise Breakdown");
 
+  // Self-contained import source for Itinerary Builder. Excel cells have a
+  // 32,767-character limit: split full snapshot JSON into bounded chunks.
+  if (isCompletedItineraryCosting(q)) {
+    const envelope = JSON.stringify({ kind: ITINERARY_COSTING_UPLOAD_KIND, schemaVersion: 1, quote: q });
+    const chunkSize = 16000;
+    const chunks = Array.from({ length: Math.ceil(envelope.length / chunkSize) },
+      (_, index) => envelope.slice(index * chunkSize, (index + 1) * chunkSize));
+    const importSheet = XLSX.utils.aoa_to_sheet([
+      ["CRM Completed Costing", ITINERARY_COSTING_UPLOAD_KIND],
+      ["Schema Version", 1],
+      ["Quote ID", q.id],
+      ["Chunk", "JSON Data"],
+      ...chunks.map((value, index) => [index + 1, value]),
+    ]);
+    importSheet["!cols"] = [{ wch: 18 }, { wch: 90 }];
+    XLSX.utils.book_append_sheet(wb, importSheet, "Itinerary Builder Data");
+  }
+
   const route = safeName(q.cities.join("-") || "Tour");
   const date = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(wb, `Quote_${q.quote_number}_${route}_${date}.xlsx`);
