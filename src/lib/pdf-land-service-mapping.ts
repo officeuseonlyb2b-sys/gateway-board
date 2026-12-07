@@ -57,9 +57,22 @@ export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expe
       .map((line) => {
         const title = normalize(line.words.join(" "));
         const candidates = cityTokens.filter((f) =>
-          Math.abs(f.y - line.y) <= 15 && f.y >= start - 3 && f.y < end - 3);
-        // Multi-line city names should only attach to the nearest service row.
-        const cities = candidates.sort((a,b)=>a.y-b.y).map((f)=>f.text);
+          Math.abs(f.y - line.y) <= 15 && f.y >= start - 3 && f.y < end - 3)
+          .sort((a,b)=>a.y-b.y || a.x-b.x);
+        // Group vertically wrapped letters into city entries, then choose
+        // only the nearest city entry (Day 4 may have Indore and Mandu).
+        const cityEntries: PdfQuoteFragment[][] = [];
+        for (const token of candidates) {
+          const last = cityEntries.at(-1);
+          if (last && token.y - last.at(-1)!.y < 13) last.push(token);
+          else cityEntries.push([token]);
+        }
+        const closest = cityEntries
+          .map((entry) => ({
+            entry, distance: Math.min(...entry.map((part)=>Math.abs(part.y-line.y))),
+          }))
+          .sort((a,b)=>a.distance-b.distance)[0]?.entry || [];
+        const cities = closest.map((f)=>f.text);
         return {city:normalize(cities.join(" ")),title};
       })
       .filter((s) => s.title && !/^(?:base|markup|gst|final total)$/i.test(s.title));
