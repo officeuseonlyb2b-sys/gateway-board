@@ -159,6 +159,20 @@ try {
   assert.equal(preparedCosting.overview, "Written by editor");
   assert.equal(preparedCosting.banner.assetKey, "banner-key");
   assert.equal(preparedCosting.brochureVersionId, undefined, "B2B costings do not impersonate brochure pricing versions.");
+  assert.equal(costingLink.isPortalBrochureCostingLink(preparedCosting, completedCosting, undefined), false,
+    "B2B/B2C costing cannot be published to the Portal.");
+  const fakeVersion = { id: "brochure-version-1", source_quote_id: completedCosting.id, programme_id: "CANONICAL-EXBHP03", route_fingerprint: "route-v1-sample" };
+  assert.equal(costingLink.isPortalBrochureCostingLink(
+    { ...preparedCosting, brochureVersionId: fakeVersion.id, programmeId: fakeVersion.programme_id, routingFingerprint: fakeVersion.route_fingerprint },
+    completedCosting, fakeVersion,
+  ), false, "Adding a brochure version identifier cannot turn B2B/B2C costing into a publishable brochure.");
+  const realBrochureQuote = { ...completedCosting, draft_snapshot: { ...completedCosting.draft_snapshot, query_type: "Brochure" },
+    brochure_source: { programme_id: "CANONICAL-EXBHP03" } };
+  assert.equal(costingLink.isPortalBrochureCostingLink(
+    { ...preparedCosting, brochureVersionId: fakeVersion.id, programmeId: fakeVersion.programme_id, routingFingerprint: fakeVersion.route_fingerprint },
+    realBrochureQuote, fakeVersion,
+  ), true, "Only a matched finalized Brochure costing is portal-eligible.");
+
   assert.equal(preparedCosting.programmeId, "", "Unmatched route must not inherit an unverified canonical Programme.");
   assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, costing_complete: false }), false);
   assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, status: "Void" }), false);
