@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Local Brochure Costing PDF Import Preview</title>
+  <style>
+    :root { font-family: Inter, "Segoe UI", Arial, sans-serif; color: #183047; background: #f3f6fa; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; } main { max-width: 1110px; margin: 0 auto; padding: 28px 20px 55px; }
+    header { display: flex; justify-content: space-between; gap: 24px; align-items: flex-start; margin-bottom: 22px; }
+    h1 { font-size: 26px; margin: 0 0 8px; } h2 { font-size: 17px; margin: 0 0 12px; }
+    p { line-height: 1.5; margin: 7px 0; } .muted { color: #64748b; } .small { font-size: 13px; }
+    .pill { border: 1px solid #aed1c4; color: #126745; background: #ecfdf5; border-radius: 100px; padding: 8px 14px; font-size: 12px; white-space: nowrap; }
+    .card { background: #fff; border: 1px solid #dbe3ec; border-radius: 14px; padding: 22px; margin-bottom: 18px; box-shadow: 0 3px 15px rgba(20,45,70,.035); }
+    .file-select { display: inline-flex; align-items: center; justify-content: center; font-weight: 650; padding: 12px 19px; min-width: 175px; color: #fff; border-radius: 9px; background: #123b60; cursor: pointer; }
+    .file-select:hover { background: #185780; } .file-select:focus-within { outline: 3px solid #88b4e7; }
+    .file-select input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .empty { text-align: center; padding: 28px 12px; color: #64748b; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .meta { background: #f7f9fc; border: 1px solid #e8edf4; border-radius: 9px; padding: 13px; overflow-wrap: anywhere; }
+    .meta dt { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #66778a; margin-bottom: 6px; }
+    .meta dd { margin: 0; font-size: 15px; font-weight: 650; }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { border-bottom: 1px solid #e5eaf0; padding: 10px 9px; text-align: left; vertical-align: top; }
+    th { background: #f6f8fb; font-size: 12px; color: #425568; }
+    .scroll { max-height: 410px; overflow: auto; }
+    ul { margin: 7px 0; padding-left: 21px; } li { padding: 3px 0; line-height: 1.45; overflow-wrap: anywhere; }
+    .warning { color: #8a4512; background: #fffaeb; border-color: #f6dfae; }
+    .error { color: #a82020; background: #fff2f2; border-color: #ffc8c8; }
+    .status { font-weight: 550; margin-top: 12px; }
+    .footer { text-align: center; color: #66778a; font-size: 12px; padding: 12px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 800px) { .grid { grid-template-columns: repeat(2, 1fr) } .columns { grid-template-columns: 1fr; } header { display: block; } .pill { display: inline-block; margin-top: 12px; } }
+    @media (max-width: 520px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>Brochure Costing PDF — Local Import Preview</h1>
+        <p class="muted">Verify PDF extraction before enabling full Itinerary Builder editing.</p>
+      </div>
+      <span class="pill">Offline-only · No CRM login or cloud sync</span>
+    </header>
+    <section class="card">
+      <h2>Upload your CRM Brochure Costing PDF</h2>
+      <p class="small muted">PDF processing takes place in your browser. Nothing is saved, uploaded to CRM, approved or pushed to the Portal.</p>
+      <label class="file-select" for="costing-pdf-input">Upload PDF <input id="costing-pdf-input" type="file" accept=".pdf,application/pdf"></label>
+      <p id="status" class="status small" role="status">Select a text-selectable CRM Final Quotation Review PDF (maximum 15 MB).</p>
+    </section>
+    <section id="error-box" class="card error" hidden role="alert"></section>
+    <section id="preview" hidden>
+      <section class="card">
+        <h2>Extracted Package Details</h2>
+        <dl id="metadata" class="grid"></dl>
+        <p class="small muted">These are extracted values only. Original PDF remains the source. Please review every field.</p>
+      </section>
+      <section class="card">
+        <h2>Day-wise Itinerary / Routing</h2>
+        <div class="scroll"><table><thead><tr><th>Day</th><th>Route</th><th>Tour / Plan</th><th>Meal</th><th>Overnight</th></tr></thead><tbody id="day-rows"></tbody></table></div>
+      </section>
+      <div class="columns">
+        <section class="card"><h2 id="inclusions-head">Inclusions</h2><ul id="inclusions"></ul></section>
+        <section class="card"><h2 id="exclusions-head">Exclusions</h2><ul id="exclusions"></ul></section>
+        <section class="card"><h2 id="notes-head">Optionals / Please Note</h2><ul id="notes"></ul></section>
+        <section class="card warning"><h2 id="warnings-head">Review Required</h2><ul id="warnings"></ul></section>
+      </div>
+    </section>
+    <p class="footer">Local PDF verification only. Publishing and selling-price eligibility require a server-verified, finalized Brochure Costing.</p>
+  </main>
+  <script type="module" src="/src/dev/pdf-costing-preview.ts"></script>
+</body>
+</html>
