@@ -80,12 +80,17 @@ try {
       { id: "active-rewa", name: "Rewa" },
       { id: "duplicate-gwalior", name: "GWALIOR" },
     ],
-    [{ id: "dest-gwalior", name: "gwalior" }, { id: "dest-dfghj", name: "DFGHJ" }],
+    [{ id: "dest-gwalior", name: "gwalior" }, { id: "dest-dfghj", name: "DFGHJ", retired_at: "2026-12-07T00:00:00Z" }],
   );
-  assert.deepEqual(routingCityOptions.map((city) => city.name), ["Gwalior", "dfghj"],
-    "Routing pickers exclude legacy-only cities and de-duplicate names; active catalogue cities remain selectable.");
-  assert.deepEqual(routingCityOptions.map((city) => city.id), ["active-gwalior", "active-dfghj"],
-    "Filtering preserves original City IDs used by saved routing snapshots.");
+  assert.deepEqual(routingCityOptions.map((city) => city.name), ["Gwalior"],
+    "Routing pickers match the sidebar: exclude retired and legacy-only cities and de-duplicate active names.");
+  assert.deepEqual(routingCityOptions.map((city) => city.id), ["active-gwalior"],
+    "Filtering preserves original active City IDs used by saved routing snapshots.");
+  assert.deepEqual(activeDestinationRoutingCities(
+    [{ id: "current", name: "Rewa" }, { id: "former", name: "dfghj" }],
+    [{ id: "live", name: "Rewa" }, { id: "old", name: "dfghj", retired_at: "2026-12-07T00:00:00Z" }],
+  ).map((city) => city.name), ["Rewa"],
+    "Retired destinations cannot return to routing selectors through stale cloud city caches.");
   assert.deepEqual(activeDestinationRoutingCities([{ id: "old", name: "hii" }], []), [],
     "An unavailable active Destination Master must not silently show the legacy city list.");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
