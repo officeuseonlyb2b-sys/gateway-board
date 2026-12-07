@@ -12,11 +12,13 @@ import { ActiveWizardBanner } from "@/components/ActiveWizardBanner";
 import { auth, useAuthLifecycle } from "@/lib/auth-mock";
 import { Button } from "@/components/ui/button";
 import { canAccessPath, dashboardPathForUser, useAccessProfile } from "@/lib/crm/access";
+import { isLocalItineraryPdfTest, LOCAL_ITINERARY_PDF_TEST_PATH } from "@/lib/local-itinerary-pdf-test";
 
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
   beforeLoad: async () => {
     if (typeof window === "undefined") return;
+    if (isLocalItineraryPdfTest() && window.location.pathname === LOCAL_ITINERARY_PDF_TEST_PATH) return;
     const user = await auth.ready();
     if (!user && auth.lifecycle().sessionStatus === "signed_out") {
       auth.logRedirect("authenticated route; Supabase confirmed signed out");
@@ -31,17 +33,18 @@ function AuthenticatedLayout() {
   const user = authState.user;
   const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isLocalPdfTest = isLocalItineraryPdfTest() && pathname === LOCAL_ITINERARY_PDF_TEST_PATH;
   const access = useAccessProfile();
   const hasSupabaseConfig = Boolean(
     import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
   );
 
   useEffect(() => {
-    if (!user && authState.initialized && authState.sessionStatus === "signed_out") {
+    if (!isLocalPdfTest && !user && authState.initialized && authState.sessionStatus === "signed_out") {
       auth.logRedirect("authenticated layout; Supabase confirmed signed out");
       navigate({ to: "/login" });
     }
-  }, [authState.initialized, authState.sessionStatus, user, navigate]);
+  }, [authState.initialized, authState.sessionStatus, user, navigate, isLocalPdfTest]);
 
   const userId = user?.id;
   const isSuperAdmin = access.canManageCostingMasters;
@@ -102,10 +105,19 @@ function AuthenticatedLayout() {
   }, [userId, authState.profileStatus, hasSupabaseConfig, canReadMasters, isSuperAdmin]);
 
   useEffect(() => {
-    if (!user || !access.accountReady || canAccessPath(access, pathname)) return;
+    if (isLocalPdfTest || !user || !access.accountReady || canAccessPath(access, pathname)) return;
     navigate({ to: dashboardPathForUser(user) });
-  }, [access, navigate, pathname, user]);
+  }, [access, navigate, pathname, user, isLocalPdfTest]);
 
+  if (isLocalPdfTest) return (
+    <div className="min-h-screen bg-slate-100">
+      <div role="status" className="sticky top-0 z-40 flex flex-wrap items-center justify-between gap-2 border-b border-amber-300 bg-amber-50 px-5 py-3 text-sm font-semibold text-amber-950">
+        <span>LOCAL TEST MODE — Existing Itinerary Builder PDF auto-fill only</span>
+        <span className="text-xs">No cloud login · No saved records · No approvals · No Portal publishing</span>
+      </div>
+      <Outlet />
+    </div>
+  );
   if (!authState.initialized || authState.sessionStatus === "loading") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 text-sm text-slate-600">
