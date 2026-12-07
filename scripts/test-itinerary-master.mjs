@@ -283,7 +283,7 @@ try {
   assert.deepEqual(mappedLand[2].services.map((tour)=>tour.city+" — "+tour.title),
     ["Maheshwar — HDCT","Mandu — PM HDCT"]);
   assert.deepEqual(mappedLand[3].services.map((tour)=>tour.city+" — "+tour.title),
-    ["Indore — Night Sarafa","Mandu — AM HDCT"]);
+    ["Mandu — AM HDCT","Indore — Night Sarafa"]);
   assert.match(mappedLand[2].route,/Omkareshwar.*Maheshwar.*Mandu/,
     "Land-route order, not incorrect Meals routing, remains authoritative.");
   const enriched = tourEnrichment.enrichPdfItineraryFromTourMaster([
