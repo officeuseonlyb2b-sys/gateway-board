@@ -34,8 +34,11 @@ export function quotePdfLines(fragments: readonly PdfQuoteFragment[]): PdfLine[]
   }));
 }
 
-function paragraphs(lines: readonly PdfLine[], page: number, xMin: number, xMax: number, yMin: number, yMax: number): string[] {
-  const eligible = lines.filter((line) => line.page === page && line.x >= xMin && line.x < xMax && line.y >= yMin && line.y < yMax)
+function paragraphs(fragments: readonly PdfQuoteFragment[], page: number, xMin: number, xMax: number, yMin: number, yMax: number): string[] {
+  // Split visual columns before line grouping; otherwise Inclusions and
+  // Exclusions on the same baseline would be merged into one paragraph.
+  const eligible = quotePdfLines(fragments.filter((item) =>
+    item.page === page && item.x >= xMin && item.x < xMax && item.y >= yMin && item.y < yMax))
     .sort((a, b) => a.y - b.y);
   const collected: string[] = [];
   let text = "";
@@ -138,23 +141,23 @@ export function parseBrochureCostingPdfFragments(
   });
 
   const inclusions = unique([
-    ...paragraphs(lines, 4, 55, 421, 470, 590),
-    ...paragraphs(lines, 5, 57, 420, 15, 250),
+    ...paragraphs(fragments, 4, 55, 421, 470, 590),
+    ...paragraphs(fragments, 5, 57, 420, 15, 250),
   ]).filter((item) => !/^(?:Transport|Taxes|Accommodation\s*&\s*Meal Plan)$/i.test(item));
   const exclusions = unique([
-    ...paragraphs(lines, 4, 452, 829, 470, 590),
-    ...paragraphs(lines, 5, 450, 829, 15, 165),
+    ...paragraphs(fragments, 4, 452, 829, 470, 590),
+    ...paragraphs(fragments, 5, 450, 829, 15, 165),
   ]).filter((item) => !/^General Exclusions$/i.test(item));
-  const optionals = unique(paragraphs(lines, 5, 59, 600, 326, 463))
+  const optionals = unique(paragraphs(fragments, 5, 59, 600, 326, 463))
     .filter((item) => !/^Accommodation\s*&\s*Meal Plan$/i.test(item));
   const pleaseNotes = unique([
-    ...paragraphs(lines, 6, 59, 818, 205, 590),
-    ...paragraphs(lines, 7, 59, 818, 15, 68),
+    ...paragraphs(fragments, 6, 59, 818, 205, 590),
+    ...paragraphs(fragments, 7, 59, 818, 15, 68),
   ]);
   const reviewAlerts = unique([
-    ...paragraphs(lines, 5, 65, 822, 491, 595),
-    ...paragraphs(lines, 6, 68, 820, 15, 137),
-    ...paragraphs(lines, 7, 68, 820, 91, 190),
+    ...paragraphs(fragments, 5, 65, 822, 491, 595),
+    ...paragraphs(fragments, 6, 68, 820, 15, 137),
+    ...paragraphs(fragments, 7, 68, 820, 91, 190),
   ]);
 
   const warnings: string[] = [];
