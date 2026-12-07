@@ -4,7 +4,6 @@ import { Mail, Lock, Loader2, Hotel } from "lucide-react";
 import { toast } from "sonner";
 import { auth, useAuthLifecycle, hasSupabaseConfig } from "@/lib/auth-mock";
 import { dashboardPathForUser } from "@/lib/crm/access";
-import { isLocalItineraryPdfTest, LOCAL_ITINERARY_PDF_TEST_PATH } from "@/lib/local-itinerary-pdf-test";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,15 +23,6 @@ function LoginPage() {
   const navigate = useNavigate();
   const authState = useAuthLifecycle();
   const user = authState.user;
-  const localPdfTest = isLocalItineraryPdfTest();
-
-  useEffect(() => {
-    // A no-cloud, localhost-only route for PDF import inspection.
-    // This is NOT an authenticated CRM session and cannot save or publish.
-    if (localPdfTest) {
-      navigate({ to: LOCAL_ITINERARY_PDF_TEST_PATH, replace: true });
-    }
-  }, [localPdfTest, navigate]);
 
   useEffect(() => {
     if (user && authState.profileStatus === "ready") {
@@ -167,20 +157,14 @@ function LoginPage() {
             </p>
           </div>
 
-          {!hasSupabaseConfig && (localPdfTest ? (
-            <div role="status" className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-              <p className="font-semibold">Local PDF testing mode is enabled.</p>
-              <p>This workspace does not require Cloud login to test PDF auto-fill. Existing CRM access and Save / Portal actions remain disabled.</p>
-              <Button type="button" className="w-full" onClick={() => navigate({ to: LOCAL_ITINERARY_PDF_TEST_PATH })}>
-                Open Itinerary Builder — PDF Test
-              </Button>
-            </div>
-          ) : (
-            <p role="alert" className="rounded-lg border border-destructive p-4 text-sm text-destructive">
-              Cloud authentication is not configured. Real CRM sign-in requires Supabase environment configuration.
-              For a no-cloud PDF auto-fill test, start the local development server with VITE_LOCAL_PDF_BUILDER=enabled.
+          {!hasSupabaseConfig && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive p-4 text-sm text-destructive"
+            >
+              Cloud authentication is not configured. Contact the administrator.
             </p>
-          ))}
+          )}
           <form onSubmit={submit} className="space-y-5">
             <div className="space-y-2">
               <Label htmlFor="email">Employee ID / Admin Email</Label>
