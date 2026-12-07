@@ -34,6 +34,7 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { isLocalItineraryPdfTest } from "@/lib/local-itinerary-pdf-test";
+import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -452,7 +453,17 @@ function ItineraryMasterPage() {
     setPdfLoading(true);
     try {
       const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
-      const source = parsed.data;
+      const master = db;
+      const enrichment = enrichPdfItineraryFromTourMaster(
+        parsed.data.days || [],
+        master.destination_cities || [],
+        master.destination_tours || [],
+      );
+      const source = { ...parsed.data, days: enrichment.days };
+      if (enrichment.unavailable.length) {
+        parsed.warnings.push(enrichment.unavailable.length +
+          " city-specific Tour Titles have no matching active description in local Destination & Tours Master. Their description is left blank; connect authorized CRM master data to complete them.");
+      }
       if (!source.days?.length || !source.title || !source.daysCount) {
         toast.error("PDF is missing essential Programme or routing details. Nothing was changed.");
         return;
@@ -887,6 +898,7 @@ function ItineraryMasterPage() {
                    <div className="mt-3 rounded-md border border-emerald-300 bg-white p-3" role="status">
                      <p className="text-xs font-bold text-emerald-800">PDF Imported: {pdfImportSummary.fileName} · {record.days.length} days · {record.inclusions.length} inclusions · {record.exclusions.length} exclusions · {record.notes.length} optional/note items</p>
                      <p className="mt-1 text-xs text-slate-600">Details are filled below as an unsaved draft. A PDF never imports an approved Brochure price or Portal approval.</p>
+                     <p className="mt-1 text-xs text-slate-600">Day descriptions are filled only when the exact city and tour title match an active Destination &amp; Tours Master description. Unavailable descriptions remain blank for review.</p>
                      {pdfImportSummary.warnings.length > 0 && <details className="mt-2 rounded border border-amber-300 bg-amber-50 p-2" open><summary className="cursor-pointer text-xs font-bold text-amber-900">Review Required ({pdfImportSummary.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-900">{pdfImportSummary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
                    </div>
                  )}
