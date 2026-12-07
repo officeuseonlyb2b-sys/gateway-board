@@ -1,11 +1,12 @@
 /**
- * A defensive LOCAL preview switch, not a database permission boundary.
- * Valid only in Vite dev on loopback with explicit opt-in.
+ * A defensive localhost guard, not a database permission boundary.
+ * Active in Vite dev on loopback when explicitly requested OR when pointing to the known LIVE CRM API.
  * Supabase Auth token refresh is permitted; CRM data mutations are blocked.
  */
 export function isLocalCrmReadOnly(): boolean {
   return import.meta.env.DEV &&
-    import.meta.env.VITE_LOCAL_CRM_READONLY === "enabled" &&
+    (import.meta.env.VITE_LOCAL_CRM_READONLY === "enabled" ||
+     /^https?:\/\/crm-api\.enchantingmp\.com(?:\/|$)/i.test(import.meta.env.VITE_SUPABASE_URL || "")) &&
     typeof window !== "undefined" &&
     (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
 }
