@@ -70,6 +70,24 @@ globalThis.indexedDB = {
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: "custom" });
 try {
+  const { activeDestinationRoutingCities } = await vite.ssrLoadModule("/src/lib/active-routing-cities.ts");
+  const routingCityOptions = activeDestinationRoutingCities(
+    [
+      { id: "legacy-hii", name: "hii" },
+      { id: "historical-dabra", name: "Dabra" },
+      { id: "active-gwalior", name: "Gwalior" },
+      { id: "active-dfghj", name: "dfghj" },
+      { id: "active-rewa", name: "Rewa" },
+      { id: "duplicate-gwalior", name: "GWALIOR" },
+    ],
+    [{ id: "dest-gwalior", name: "gwalior" }, { id: "dest-dfghj", name: "DFGHJ" }],
+  );
+  assert.deepEqual(routingCityOptions.map((city) => city.name), ["Gwalior", "dfghj"],
+    "Routing pickers exclude legacy-only cities and de-duplicate names; active catalogue cities remain selectable.");
+  assert.deepEqual(routingCityOptions.map((city) => city.id), ["active-gwalior", "active-dfghj"],
+    "Filtering preserves original City IDs used by saved routing snapshots.");
+  assert.deepEqual(activeDestinationRoutingCities([{ id: "old", name: "hii" }], []), [],
+    "An unavailable active Destination Master must not silently show the legacy city list.");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
   const importer = await vite.ssrLoadModule("/src/lib/itinerary-import.ts");
   const { emptyDraft } = await vite.ssrLoadModule("/src/lib/wizard/types.ts");
