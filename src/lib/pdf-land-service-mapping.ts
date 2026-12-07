@@ -5,6 +5,7 @@ export type PdfLandDay = { day: number; route: string; services: PdfCityService[
 
 const squash = (input: string): string => input.replace(/\s+/g, " ").trim();
 const titleCaseCityFixes = [
+  [/\bomkareshw\s*→\s*ar\b/gi, "Omkareshwar →"],
   [/\bomkareshw\s+ar\b/gi, "Omkareshwar"],
   [/\bomkar\s+eshwa\s+r\b/gi, "Omkareshwar"],
   [/\bmahes\s+hwar\b/gi, "Maheshwar"],
