@@ -12,7 +12,11 @@ export function activeDestinationRoutingCities(
   destinations: readonly DestinationCity[],
 ): City[] {
   const normalize = (name: string) => name.trim().toLocaleLowerCase();
-  const activeNames = new Set(destinations.map((city) => normalize(city.name)).filter(Boolean));
+  // Match the sidebar's active Destinations & Tours master: retired cities
+  // stay in the shared store for historical references but are not selectable.
+  const activeNames = new Set(
+    destinations.filter((city) => !city.retired_at).map((city) => normalize(city.name)).filter(Boolean),
+  );
   const seen = new Set<string>();
   return cities.filter((city) => {
     const name = normalize(city.name);
