@@ -75,7 +75,15 @@ export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expe
         const cities = closest.map((f)=>f.text);
         return {city:normalize(cities.join(" ")),title};
       })
-      .filter((s) => s.title && !/^(?:base|markup|gst|final total)$/i.test(s.title));
+      .filter((s) => s.title && !/^(?:base|markup|gst|final total)$/i.test(s.title))
+      // Some PDF table rows are not chronological (e.g. Indore Night
+      // Sarafa appears above Mandu AM HDCT). Respect explicit time markers.
+      .sort((left,right) => {
+        const order = (title: string) => /\b(?:EAM|AM|morning)\b/i.test(title) ? 0
+          : /\b(?:night|late night)\b/i.test(title) ? 3
+          : /\b(?:PM|evening)\b/i.test(title) ? 2 : 1;
+        return order(left.title)-order(right.title);
+      });
     return {
       day: index+1,
       route: normalize(group.sort((a,b)=>a.y-b.y || a.x-b.x).map((f)=>f.text).join(" ")).replace(/\s*→\s*/g," → "),
