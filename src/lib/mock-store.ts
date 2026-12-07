@@ -307,6 +307,8 @@ export interface DestinationCity {
   id: string;
   name: string;
   created_at: string;
+  /** Retired cities remain in the shared master for historical references. */
+  retired_at?: string | null;
 }
 
 export interface DestinationTour {
