@@ -1,0 +1,68 @@
+import type { PdfQuoteFragment } from "@/lib/itinerary-costing-pdf";
+
+export type PdfCityService = { city: string; title: string };
+export type PdfLandDay = { day: number; route: string; services: PdfCityService[] };
+
+const squash = (input: string): string => input.replace(/\s+/g, " ").trim();
+const titleCaseCityFixes = [
+  [/\bomkareshw\s+ar\b/gi, "Omkareshwar"],
+  [/\bomkar\s+eshwa\s+r\b/gi, "Omkareshwar"],
+  [/\bmahes\s+hwar\b/gi, "Maheshwar"],
+];
+const normalize = (value: string): string => titleCaseCityFixes
+  .reduce((result, [pattern, replacement]) => result.replace(pattern as RegExp, replacement as string), squash(value));
+
+/**
+ * Read the LAND section of CRM's landscape Quotation Review PDF, not the meals
+ * section (which may have a different or incorrect multi-stop ordering).
+ *
+ * The visual routing column wraps each day's path into rows ~11pt apart.
+ * Adjacent days are separated by >= 14pt. Multiple tours per day appear in
+ * separate service rows and must NOT be attached to neighbouring dates.
+ *
+ * Fail closed for layouts that cannot be distinguished, rather than fabricate
+ * descriptions or relabel a day.
+ */
+export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expectedDays: number): PdfLandDay[] {
+  const page = fragments.filter((item) => item.page === 1 && item.y >= 318 && item.y < 485);
+  const dateTokens = page.filter((f) => f.x >= 32 && f.x < 100 && /^\d{4}-\d{2}-\d{2}$/.test(squash(f.text)))
+    .sort((a, b) => a.y - b.y);
+  if (dateTokens.length !== expectedDays || expectedDays < 1) return [];
+
+  const routeTokens = page.filter((f) => f.x >= 99 && f.x < 150 && squash(f.text)).sort((a, b) => a.y - b.y || a.x - b.x);
+  if (!routeTokens.length) return [];
+  const routeGroups: PdfQuoteFragment[][] = [];
+  for (const token of routeTokens) {
+    const group = routeGroups.at(-1);
+    if (!group || token.y - group.at(-1)!.y > 14.2) routeGroups.push([token]);
+    else group.push(token);
+  }
+  if (routeGroups.length !== expectedDays) return [];
+
+  const services = page.filter((f) => f.x >= 180 && f.x < 232 && squash(f.text));
+  const cityTokens = page.filter((f) => f.x >= 150 && f.x < 180 && squash(f.text));
+  return routeGroups.map((group, index) => {
+    const start = group[0].y;
+    const end = routeGroups[index + 1]?.[0].y ?? 485;
+    const rowTokens = services.filter((f) => f.y >= start - 2 && f.y < end - 1).sort((a,b) => a.y-b.y || a.x-b.x);
+    const serviceLines: Array<{ y: number; words: string[] }> = [];
+    for (const token of rowTokens) {
+      const line = serviceLines.at(-1);
+      if (line && Math.abs(line.y - token.y) < 2.5) line.words.push(token.text);
+      else serviceLines.push({y:token.y, words:[token.text]});
+    }
+    const parsedServices = serviceLines
+      .map((line) => {
+        const title = normalize(line.words.join(" "));
+        const cities = cityTokens.filter((f) => Math.abs(f.y - line.y) <= 12.8 && f.y >= start - 2 && f.y < end - 1)
+          .sort((a,b)=>a.y-b.y).map((f)=>f.text);
+        return {city:normalize(cities.join(" ")),title};
+      })
+      .filter((s) => s.title && !/^(?:base|markup|gst|final total)$/i.test(s.title));
+    return {
+      day: index+1,
+      route: normalize(group.sort((a,b)=>a.y-b.y || a.x-b.x).map((f)=>f.text).join(" ")).replace(/\s*→\s*/g," → "),
+      services: parsedServices,
+    };
+  });
+}
