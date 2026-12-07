@@ -33,7 +33,9 @@ import { useAuth, useAuthLifecycle } from "@/lib/auth-mock";
 import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itinerary-import";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
-import { useSavedQuotes } from "@/lib/quotes-store";
+import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
+import { useAccessibleQueries } from "@/lib/crm/access";
+import { isCompletedItineraryCosting, itineraryFromCompletedCosting, matchingCompletedCostingBrochureVersion, matchingCompletedCostingProgramme } from "@/lib/itinerary-from-costing";
 import { useDB } from "@/lib/mock-store";
 import { buildProgrammeRoutingRegistry, costedProgrammeChoices, type CostedProgrammeChoice } from "@/lib/brochure-routing-registry";
 import { programmeRoutingFingerprint, quoteMatchesProgrammeRouting } from "@/lib/programme-routing-identity";
@@ -95,7 +97,14 @@ function ItineraryMasterPage() {
   const searchParams = Route.useSearch();
   const [programmes, setProgrammes] = useState<SavedProgram[]>([]);
   const costingDrafts = useDrafts();
-  const quotes = useSavedQuotes();
+  const localQuotes = useSavedQuotes();
+  const crmQueries = useAccessibleQueries();
+  const quotes = useMemo(() => {
+    const merged = new Map(localQuotes.map((quote) => [quote.id, quote]));
+    quotesFromQueries(crmQueries).forEach((quote) => merged.set(quote.id, quote));
+    return [...merged.values()].sort((left, right) => right.saved_at.localeCompare(left.saved_at));
+  }, [localQuotes, crmQueries]);
+  const completedCostings = useMemo(() => quotes.filter(isCompletedItineraryCosting), [quotes]);
   const brochures = useBrochures();
   const db = useDB();
   const user = useAuth();
@@ -111,6 +120,7 @@ function ItineraryMasterPage() {
   const [durationFilter, setDurationFilter] = useState("all");
   const [sort, setSort] = useState("updated");
   const [programmeSearch, setProgrammeSearch] = useState("");
+  const [costingSearch, setCostingSearch] = useState("");
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -313,6 +323,7 @@ function ItineraryMasterPage() {
     setRecord(newItinerary(undefined, actor));
     setHasSelection(false);
     setProgrammeSearch("");
+    setCostingSearch("");
     setTab("plan");
     setPortalPreview(false);
   };
@@ -320,6 +331,7 @@ function ItineraryMasterPage() {
     setRecord(item);
     setHasSelection(true);
     setProgrammeSearch("");
+    setCostingSearch("");
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -496,6 +508,34 @@ function ItineraryMasterPage() {
   const addListItem = (key: ManualSectionKey) => update(key, [...record[key], ""]);
   const removeListItem = (key: ManualSectionKey, index: number) => update(key, record[key].filter((_, current) => current !== index));
   const lastImportLabel = latestImport?.importedAt ? new Date(latestImport.importedAt).toLocaleString() : "No imports yet";
+  const selectCompletedCosting = (quoteId: string) => {
+    const selected = completedCostings.find((item) => item.id === quoteId);
+    if (!selected) { toast.error("This saved costing is no longer available."); return; }
+    if (record.status === "Published") {
+      toast.error("Published itineraries are protected. Create a new itinerary to link another costing.");
+      return;
+    }
+    if (record.costingQuoteId && record.costingQuoteId !== selected.id &&
+      !window.confirm("Link a different completed costing? The sourced itinerary, days and costing reference will update. Your manual overview and banner image will remain unchanged.")) return;
+    const programme = matchingCompletedCostingProgramme(selected, programmes, db.cities);
+    const brochureVersion = matchingCompletedCostingBrochureVersion(selected, programme, brochures);
+    if (record.routingSnapshot && record.routingSnapshot.programmeId !== programme?.id) {
+      toast.error("This itinerary is tied to a different saved routing. Start a new itinerary to link this costing.");
+      return;
+    }
+    try {
+      const linked = itineraryFromCompletedCosting(record, selected, db.cities, programme, brochureVersion);
+      setRecord(linked);
+      setProgrammeSearch(programme ? `${programme.code} · ${programme.name}` : "");
+      setCostingSearch("");
+      setTab("plan");
+      const needsProgramme = !programme ? " A matching saved routing is unavailable; review the Programme link before portal publication." : "";
+      toast.success("Completed costing linked. Itinerary details populated; Overview and Banner remain editable." + needsProgramme, { duration: 9000 });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not link the selected costing.");
+    }
+  };
+
   const selectProgramme = (
     programme: (typeof programmes)[number],
     preferredChoice?: CostedProgrammeChoice,
@@ -720,6 +760,19 @@ function ItineraryMasterPage() {
               <Field className="md:col-span-3" label={`Itinerary Title *${record.fieldSources?.title === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.title} onChange={(event) => update("title", event.target.value)} placeholder="Enter itinerary title" /></Field>
               <Field className="md:col-span-3" label={`Code *${record.fieldSources?.code === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.code} onChange={(event) => update("code", event.target.value)} placeholder="e.g. EXBHP03" /></Field>
 
+              <div className="md:col-span-6 rounded-lg border border-sky-200 bg-sky-50/60 p-3">
+                <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                  <div><h3 className="text-sm font-semibold text-slate-900">Link Completed Costing</h3><p className="text-xs text-slate-600">Choose a finalized B2B, B2C or Brochure costing. Import saved route, day plans, available descriptions, accommodation/service details, inclusions and exclusions. Overview and Banner stay manual.</p></div>
+                  <Badge variant="secondary">{completedCostings.length} completed</Badge>
+                </div>
+                <Input className="mb-2 h-8 bg-white text-xs" aria-label="Search completed costings" value={costingSearch} onChange={(event) => setCostingSearch(event.target.value)} placeholder="Search costing name, code, quote number or city…" />
+                <select aria-label="Link completed costing" className="h-9 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.costingQuoteId && completedCostings.some((quote) => quote.id === record.costingQuoteId) ? record.costingQuoteId : ""} onChange={(event) => { if (event.target.value) selectCompletedCosting(event.target.value); }}>
+                  <option value="">Select a completed costing to auto-fill itinerary…</option>
+                  {completedCostings.filter((quote) => !costingSearch.trim() || [quote.tour_title, quote.brochure_source?.programme_name, quote.brochure_source?.programme_code, quote.draft_snapshot?.program_code, quote.quote_number, quote.display_number, ...quote.cities].join(" ").toLocaleLowerCase().includes(costingSearch.trim().toLocaleLowerCase())).map((quote) => <option key={quote.id} value={quote.id}>{quote.draft_snapshot?.query_type || "Costing"} · {quote.tour_title || quote.brochure_source?.programme_name || "Unnamed package"} · {quote.display_number || quote.quote_number} · {quote.total_nights}N/{quote.total_nights + 1}D</option>)}
+                </select>
+                {record.costingQuoteId && <p className="mt-2 text-xs text-slate-700">Linked source: <strong>{completedCostings.find((quote) => quote.id === record.costingQuoteId)?.display_number || completedCostings.find((quote) => quote.id === record.costingQuoteId)?.quote_number || record.costingQuoteId}</strong>. Saved costing figures remain immutable; editing itinerary content does not recalculate prices.</p>}
+                {completedCostings.length === 0 && <p className="mt-2 text-xs text-amber-800">No completed saved costing snapshots are available in this session yet.</p>}
+              </div>
               <Field className="md:col-span-3" label="Linked Programme"><Input className={inputClass} value={programmeSearch || (selectedProgramme ? `${selectedProgramme.code} · ${selectedProgramme.name}` : "")} onChange={(event) => setProgrammeSearch(event.target.value)} placeholder="Search saved routing name, code, city or route" /><select aria-label="Select canonical Programme" className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.programmeId || ""} onChange={(event) => { const programme = programmes.find((item) => item.id === event.target.value); if (programme) selectProgramme(programme); }}><option value="">{programmeOptions.length ? "Select a saved routing…" : "No saved routings yet"}</option>{programmeOptions.map((programme) => { const entry = programmeRegistry.find((item) => item.programme.id === programme.id); const version = entry?.brochureVersion; return <option key={programme.id} value={programme.id}>{programme.code} · {programme.name} · {programme.duration_label} · {version ? `Costing V${version.version} · ${version.status}` : entry?.status || "No saved costing"}</option>; })}</select><span className="mt-1 block text-[10px] text-slate-500">Only routings explicitly saved to Itinerary Master are selectable. Pricing is optional for an editable itinerary draft.</span>{record.programmeId && !record.brochureVersionId && <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-900">Programme linked · No matching saved Brochure Costing version. This itinerary draft remains editable and saveable.</span>}</Field>
               <Field className="md:col-span-3" label={`Duration · Nights ${record.fieldSources?.nights === "Programme" ? "Programme" : "Manual"} / Days ${record.fieldSources?.daysCount === "Programme" ? "Programme" : "Manual"}`}><div className="grid grid-cols-2 gap-2"><Input type="number" min="0" className={inputClass} aria-label="Duration nights" value={record.nights ?? ""} onChange={(event) => update("nights", event.target.value === "" ? null : Number(event.target.value))} placeholder="Nights" /><Input type="number" min="1" className={inputClass} aria-label="Duration days" value={record.daysCount ?? ""} onChange={(event) => update("daysCount", event.target.value === "" ? null : Number(event.target.value))} placeholder="Days" /></div><span className="mt-1 block text-[10px] text-slate-500">{record.programmeId ? "Auto-filled; editable when Programme data needs correction" : "Can be entered manually when not in Programme Master"}</span></Field>
 
