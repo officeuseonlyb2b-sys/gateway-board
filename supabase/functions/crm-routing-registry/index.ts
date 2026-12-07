@@ -7,9 +7,35 @@ async function caller(request: Request) { const { admin } = clients(); const tok
 function validate(payload: Record<string, unknown>) { const nights = Number(payload.nights), days = Number(payload.days), routing = payload.routing; if (!["programmeId", "programmeCode", "programmeName", "itineraryId", "startCity", "endCity", "routingFingerprint"].every((key) => text(payload[key], key === "routingFingerprint" ? 256 : 240))) throw new Error("Routing identity is incomplete."); if (!Number.isInteger(nights) || nights < 1 || days !== nights + 1 || !Array.isArray(routing) || routing.length !== days) throw new Error("Routing duration is invalid."); const touring = routing.filter((item) => item && typeof item === "object" && Number((item as { day?: unknown }).day) > 0).sort((a, b) => Number((a as { day: number }).day) - Number((b as { day: number }).day)); if (touring.length !== days || touring.some((day, i) => Number((day as { day?: unknown }).day) !== i + 1) || touring.filter((day) => text((day as { overnight_city?: unknown }).overnight_city, 160)).length !== nights || touring.some((day) => !text((day as { from_city?: unknown }).from_city, 160) || !text((day as { destination_city?: unknown }).destination_city, 160))) throw new Error("Complete consecutive routing and overnight cities are required."); if (text(payload.routingFingerprint, 256) !== fingerprint(routing)) throw new Error("Routing fingerprint does not match the supplied routing."); return { nights, days, routing, overnight_cities: touring.slice(0, nights).map((day) => (day as { overnight_city: string }).overnight_city) }; }
 
 Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Response("ok", { headers }); if (request.method !== "POST") return json({ error: "Method not allowed." }, 405); try { const access = await caller(request); if (!access.admin || !access.user || !access.employee) return json({ error: "An active linked CRM account is required." }, 403); const body = await request.json(); const payload = (body.payload || {}) as Record<string, unknown>;
-  if (body.action === "list") { const query = access.admin.from("crm_routing_registry").select("*").order("programme_code"); if (!Boolean(payload.includeInactive) || access.employee.role !== "Super Admin") query.eq("active", true); const result = await query; if (result.error) throw result.error; return json({ routings: result.data }); }
+  if (body.action === "list") { const query = access.admin.from("crm_routing_registry").select("*").order("programme_code"); if (!Boolean(payload.includeInactive) || access.employee.role !== "Super Admin") query.eq("active", true); if (!Boolean(payload.includeDeleted) || access.employee.role !== "Super Admin") query.is("deleted_at", null); const result = await query; if (result.error) throw result.error; return json({ routings: result.data }); }
   if (access.employee.role !== "Super Admin") return json({ error: "Only an active linked Super Admin may change CRM routings." }, 403);
-  if (body.action === "set_active") { const id = text(payload.programmeId, 120), expected = text(payload.expectedUpdatedAt, 64); if (!id || typeof payload.active !== "boolean" || !expected) return json({ error: "Programme ID, desired status and current version are required." }, 400); const updated = await access.admin.from("crm_routing_registry").update({ active: payload.active, updated_by: access.user.id }).eq("programme_id", id).eq("updated_at", expected).select().maybeSingle(); if (updated.error) throw updated.error; if (!updated.data) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409); return json({ routing: updated.data }); }
+  if (body.action === "set_active") { const id = text(payload.programmeId, 120), expected = text(payload.expectedUpdatedAt, 64); if (!id || typeof payload.active !== "boolean" || !expected) return json({ error: "Programme ID, desired status and current version are required." }, 400); const updated = await access.admin.from("crm_routing_registry").update({ active: payload.active, updated_by: access.user.id }).eq("programme_id", id).eq("updated_at", expected).is("deleted_at", null).select().maybeSingle(); if (updated.error) throw updated.error; if (!updated.data) return json({ error: "Routing changed, was removed, or was updated by another admin; refresh before retrying." }, 409); return json({ routing: updated.data }); }
+  if (body.action === "delete" || body.action === "restore") {
+    const id = text(payload.programmeId, 120), expected = text(payload.expectedUpdatedAt, 64);
+    if (!id || !expected) return json({ error: "Programme ID and current cloud version are required." }, 400);
+    const prior = await access.admin.from("crm_routing_registry").select("*").eq("programme_id", id).maybeSingle();
+    if (prior.error) throw prior.error;
+    if (!prior.data || prior.data.updated_at !== expected) return json({ error: "Routing changed or no longer exists; refresh before retrying." }, 409);
+    if (body.action === "delete") {
+      const code = text(payload.programmeCode, 80).toUpperCase();
+      if (code !== prior.data.programme_code?.trim().toUpperCase() || prior.data.deleted_at) {
+        return json({ error: "Routing code mismatch or already removed. Refresh before retrying." }, 409);
+      }
+      const written = await access.admin.from("crm_routing_registry")
+        .update({ active: false, deleted_at: new Date().toISOString(), deleted_by: access.user.id, updated_by: access.user.id })
+        .eq("programme_id", id).eq("updated_at", expected).is("deleted_at", null).select().maybeSingle();
+      if (written.error) throw written.error;
+      if (!written.data) return json({ error: "Routing changed during removal; refresh before retrying." }, 409);
+      return json({ routing: written.data });
+    }
+    if (!prior.data.deleted_at) return json({ error: "This routing has not been deleted." }, 409);
+    const written = await access.admin.from("crm_routing_registry")
+      .update({ active: true, deleted_at: null, deleted_by: null, updated_by: access.user.id })
+      .eq("programme_id", id).eq("updated_at", expected).not("deleted_at", "is", null).select().maybeSingle();
+    if (written.error) throw written.error;
+    if (!written.data) return json({ error: "Routing changed during restoration; refresh before retrying." }, 409);
+    return json({ routing: written.data });
+  }
   if (body.action !== "sync") return json({ error: "Invalid routing action." }, 400);
   const checked = validate(payload);
   const identity = {
@@ -42,6 +68,7 @@ Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Res
   if (byId && (codeKey(byId.programme_code) !== identity.programme_code || byId.itinerary_id !== identity.itinerary_id)) {
     return json({ error: "Programme identity does not match the existing routing. No existing routing was changed." }, 409);
   }
+  if (byId && byId.deleted_at) return json({ error: `Programme Code ${identity.programme_code} belongs to a removed routing. Restore it before editing; its identity remains reserved.` }, 409);
   if (byId && !byId.active) return json({ error: `Programme Code ${identity.programme_code} is occupied by an inactive routing. Choose a different code; no existing routing was changed.` }, 409);
   if (byId && (!expected || byId.updated_at !== expected)) return json({ error: "Routing was changed by another admin; refresh before retrying." }, 409);
   if (!byId && expected) return json({ error: "Routing no longer exists; refresh before retrying." }, 409);
