@@ -33,6 +33,7 @@ import { useAuth, useAuthLifecycle } from "@/lib/auth-mock";
 import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itinerary-import";
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
+import { isLocalItineraryPdfTest } from "@/lib/local-itinerary-pdf-test";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -97,6 +98,7 @@ const importContentLabels: Record<ImportContentField, string> = {
 };
 
 function ItineraryMasterPage() {
+  const localPdfTest = isLocalItineraryPdfTest();
   const searchParams = Route.useSearch();
   const [programmes, setProgrammes] = useState<SavedProgram[]>([]);
   const costingDrafts = useDrafts();
@@ -112,7 +114,7 @@ function ItineraryMasterPage() {
   const db = useDB();
   const user = useAuth();
   const authLifecycle = useAuthLifecycle();
-  const actor = user?.name || "Unknown";
+  const actor = localPdfTest ? "Local PDF Test" : user?.name || "Unknown";
   const [records, setRecords] = useState<ItineraryRecord[]>([]);
   const [record, setRecord] = useState<ItineraryRecord>(() => newItinerary());
   const [hasSelection, setHasSelection] = useState(false);
@@ -165,6 +167,7 @@ function ItineraryMasterPage() {
   };
 
   useEffect(() => {
+    if (localPdfTest) { setLoading(false); return; }
     let mounted = true;
     listItineraries()
       .then((items) => {
@@ -178,10 +181,10 @@ function ItineraryMasterPage() {
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not load itinerary records."))
       .finally(() => mounted && setLoading(false));
     return () => { mounted = false; };
-  }, []);
+  }, [localPdfTest]);
 
   useEffect(() => {
-    if (!record.portalSnapshot?.id) return;
+    if (localPdfTest || !record.portalSnapshot?.id) return;
     let active = true;
     void getPortalBrochureSnapshot(record.portalSnapshot.id).then(async (server) => {
       if (!active) return;
@@ -192,23 +195,25 @@ function ItineraryMasterPage() {
   }, [record.id, record.portalSnapshot?.id]);
 
   useEffect(() => {
+    if (localPdfTest) return;
     let active = true;
     void listPortalBrochureApprovalQueue().then((items) => active && setApprovalQueue(items)).catch(() => active && setApprovalQueue([]));
     return () => { active = false; };
-  }, [authLifecycle.employee?.auth_user_id]);
+  }, [authLifecycle.employee?.auth_user_id, localPdfTest]);
 
   // Itinerary Builder links only the canonical records explicitly persisted by
   // Itinerary Master; the analytics catalogue must never masquerade as a
   // saved routing source.
   useEffect(() => {
     let active = true;
+    if (localPdfTest) return;
     const refresh = () => listExplicitlySavedRoutingProgrammes()
       .then((items) => active && setProgrammes(items))
       .catch((error: unknown) => active && toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings."));
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { active = false; window.removeEventListener("focus", refresh); };
-  }, []);
+  }, [localPdfTest]);
 
   useEffect(() => {
     let active = true;
@@ -354,6 +359,7 @@ function ItineraryMasterPage() {
     requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
   const saveDraft = async (item = record) => {
+    if (localPdfTest) { toast.error("LOCAL PDF TEST: Saving is disabled."); return false; }
     const duplicate = records.find((existing) => existing.id !== item.id && item.code.trim() && existing.code.trim().toLocaleLowerCase() === item.code.trim().toLocaleLowerCase());
     if (duplicate) {
       toast.error(`Code ${item.code} is already used by “${duplicate.title || "Untitled itinerary"}”. Choose a unique code.`);
@@ -382,6 +388,7 @@ function ItineraryMasterPage() {
     }
   };
   const pushToPortal = async () => {
+    if (localPdfTest) { toast.error("LOCAL PDF TEST: Portal publishing is disabled."); return; }
     if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
     if (validation.length) { toast.error("Resolve the publication validation issues first."); return; }
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) { toast.error("Link an exact saved Brochure pricing version before publishing."); return; }
@@ -398,6 +405,7 @@ function ItineraryMasterPage() {
     finally { setPublishingPortal(false); }
   };
   const submitSnapshot = async () => {
+    if (localPdfTest) return;
     if (!portalBrochureEligible) return toast.error("Only a completed Brochure Costing can be submitted for Portal pricing approval.");
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) return toast.error("Select an exact saved Brochure version first.");
     if (linkedPricingCoverage?.readiness !== "Ready") return toast.error("Complete the saved Brochure pricing coverage before submission.");
@@ -405,6 +413,7 @@ function ItineraryMasterPage() {
     try { const server = await submitPortalBrochureSnapshot(linkedPricingVersion); const updated = { ...record, portalSnapshot: { id: server.id, status: server.status, version: server.version, submittedAt: server.submittedAt, approvedAt: server.approvedAt } }; await saveItinerary(updated); setRecord(updated); setRecords((items) => items.map((item) => item.id === updated.id ? updated : item)); toast.success(`Snapshot ${server.id} confirmed as ${server.status}.`); } catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot submission failed."); } finally { setSubmittingSnapshot(false); }
   };
   const approveSnapshot = async () => {
+    if (localPdfTest) return;
     if (!record.portalSnapshot?.id) return;
     try { const server = await approvePortalBrochureSnapshot(record.portalSnapshot.id, verificationMethod, attestationReference, reviewerRemarks); const updated = { ...record, portalSnapshot: { ...record.portalSnapshot, status: server.status, version: server.version, approvedAt: server.approvedAt } }; await saveItinerary(updated); setRecord(updated); setRecords((items) => items.map((item) => item.id === updated.id ? updated : item)); toast.success("Snapshot independently approved."); } catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot approval failed."); }
   };
@@ -413,11 +422,13 @@ function ItineraryMasterPage() {
     catch (error) { toast.error(error instanceof Error ? error.message : "Could not open the authoritative snapshot."); }
   };
   const approveQueueSnapshot = async () => {
+    if (localPdfTest) return;
     if (!queueSnapshot?.id) return;
     try { await approvePortalBrochureSnapshot(queueSnapshot.id, verificationMethod, attestationReference, reviewerRemarks); setApprovalQueue((items) => items.filter((item) => item.id !== queueSnapshot.id)); setQueueSnapshot(null); toast.success("Authoritative snapshot independently approved."); }
     catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot approval failed."); }
   };
   const uploadBanner = async (file?: File) => {
+    if (localPdfTest) { toast.error("LOCAL PDF TEST: Banner storage is disabled."); return; }
     if (!file) return;
     const invalidBanner = bannerFileValidation(file);
     if (invalidBanner) return toast.error(invalidBanner);
@@ -534,6 +545,7 @@ function ItineraryMasterPage() {
     }
   };
   const confirmImport = async () => {
+    if (localPdfTest) { toast.error("LOCAL PDF TEST: Workbook saving is disabled."); return; }
     if (!importPreview) return;
     const sourceCode = importPreview.data.code || "";
     const identity = importPreview.data.importIdentity || "";
@@ -609,6 +621,7 @@ function ItineraryMasterPage() {
   const removeListItem = (key: ManualSectionKey, index: number) => update(key, record[key].filter((_, current) => current !== index));
   const lastImportLabel = latestImport?.importedAt ? new Date(latestImport.importedAt).toLocaleString() : "No imports yet";
   const selectCompletedCosting = (quoteId: string) => {
+    if (localPdfTest) { toast.error("LOCAL PDF TEST: Cloud pricing links are disabled."); return; }
     const selected = completedCostings.find((item) => item.id === quoteId);
     if (!selected) { toast.error("This saved costing is no longer available."); return; }
     if (record.status === "Published") {
@@ -765,6 +778,7 @@ function ItineraryMasterPage() {
   return (
     <div className="min-h-full bg-slate-100/70 p-3 sm:p-5 lg:p-6">
       <div className="mx-auto max-w-[1700px]">
+        {localPdfTest && <div role="status" className="mb-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm font-semibold text-amber-950">Local PDF import test · No CRM login · No saved itineraries loaded · Save / Approval / Portal actions disabled</div>}
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border bg-white text-slate-800 shadow-sm"><MapIcon className="h-5 w-5" /></div>
@@ -944,7 +958,7 @@ function ItineraryMasterPage() {
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <Button variant="outline" className="h-8 text-xs" onClick={() => window.history.back()}>← Back</Button>
-              <div className="flex flex-wrap gap-2"><Button variant="outline" className="h-8 text-xs" onClick={() => void exportPdf(true)}>Preview PDF</Button><Button variant="outline" className="h-8 text-xs" onClick={() => void exportPdf()}><FileDown className="mr-1 h-3.5 w-3.5" />Download PDF</Button><Button variant="outline" className="h-8 text-xs" onClick={() => void saveDraft()}><Save className="mr-2 h-3.5 w-3.5" />Save Draft</Button><Button className="h-8 text-xs" onClick={() => void saveDraft()}><Check className="mr-2 h-3.5 w-3.5" />Save Itinerary</Button></div>
+              <div className="flex flex-wrap gap-2"><Button variant="outline" className="h-8 text-xs" onClick={() => void exportPdf(true)}>Preview PDF</Button><Button variant="outline" className="h-8 text-xs" onClick={() => void exportPdf()}><FileDown className="mr-1 h-3.5 w-3.5" />Download PDF</Button><Button variant="outline" className="h-8 text-xs" disabled={localPdfTest} onClick={() => void saveDraft()}><Save className="mr-2 h-3.5 w-3.5" />Save Draft</Button><Button className="h-8 text-xs" disabled={localPdfTest} onClick={() => void saveDraft()}><Check className="mr-2 h-3.5 w-3.5" />Save Itinerary</Button></div>
             </div>
           </Card>
 
@@ -999,14 +1013,14 @@ function ItineraryMasterPage() {
               <h3 className="text-xs font-bold">Portal pricing approval</h3>
               <p className="mt-1 text-[10px] text-slate-500">Brochure finalization and independent Portal approval are separate controls.</p>
               {record.portalSnapshot ? <dl className="mt-2 space-y-1 text-[10px]"><InfoLine label="Server snapshot" value={record.portalSnapshot.id} /><InfoLine label="Brochure version" value={`V${record.portalSnapshot.version}`} /><InfoLine label="Portal approval" value={record.portalSnapshot.status} /><InfoLine label="Submitted" value={record.portalSnapshot.submittedAt || "Server timestamp unavailable"} /></dl> : <p className="mt-2 text-[10px] text-amber-700">No server-confirmed snapshot has been submitted.</p>}
-              <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={submittingSnapshot || !portalBrochureEligible || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
+              <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={localPdfTest || submittingSnapshot || !portalBrochureEligible || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
               {approvalQueue.length > 0 && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Portal Pricing Approval Queue</p>{approvalQueue.map((item) => <Button key={item.id} variant="outline" className="h-auto w-full justify-start whitespace-normal p-2 text-left text-[10px]" onClick={() => void openQueueSnapshot(item.id)}>{item.programme_id} · V{item.version} · {item.snapshot_hash.slice(0, 12)}</Button>)}</div>}
               {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p><pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
               {authLifecycle.employee?.role === "Super Admin" && record.portalSnapshot?.status === "Pending" && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Independent Super Admin review</p><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveSnapshot()}>Approve server snapshot</Button><p className="text-[10px] text-slate-500">The server rejects self-approval and revalidates the immutable price matrix.</p></div>}
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
             <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
+              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" disabled={localPdfTest} onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={localPdfTest || publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
               <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
               {validation.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900"><strong>Publish validation</strong><ul className="mt-1 list-disc pl-4">{validation.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               <button type="button" onClick={() => setPortalPreview((value) => !value)} className="w-full text-[10px] text-primary underline">{portalPreview ? "Hide" : "Preview"} publishable package payload</button>
