@@ -62,6 +62,7 @@ import {
   type GuideLanguage,
 } from "@/lib/mock-store";
 import { useAuth } from "@/lib/auth-mock";
+import { activeDestinationRoutingCities } from "@/lib/active-routing-cities";
 import { tourCodeOf } from "@/lib/tour-master";
 import {
   useDraft,
@@ -3027,6 +3028,10 @@ export function CustomizedRoutingEditor({
 }: StepProps & { onSaveCustomizedRouting: () => void | Promise<void> }) {
   const d = useDB();
   const programmes = usePrograms();
+  const activeRoutingCities = useMemo(
+    () => activeDestinationRoutingCities(d.cities, d.destination_cities),
+    [d.cities, d.destination_cities],
+  );
   const routingSaveErrors = customizedRoutingSaveErrors(draft, d.cities, programmes);
   const routingAlreadySaved = draft.customized_routing_saved === true;
   const cityName = (id: string) => d.cities.find((c) => c.id === id)?.name || "";
@@ -3339,7 +3344,7 @@ export function CustomizedRoutingEditor({
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
-                              {[...d.cities]
+                              {[...activeRoutingCities]
                                 .sort((a, b) =>
                                   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                                 )
@@ -3369,7 +3374,7 @@ export function CustomizedRoutingEditor({
                             )
                           : undefined;
                         const finalCityId = finalCity?.id;
-                        const available = d.cities
+                        const available = activeRoutingCities
                           .filter((c) => !selected.includes(c.id))
                           .sort((a, b) =>
                             a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
@@ -3487,7 +3492,7 @@ export function CustomizedRoutingEditor({
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value={OVERNIGHT_NONE}>— None —</SelectItem>
-                              {[...d.cities]
+                              {[...activeRoutingCities]
                                 .sort((a, b) =>
                                   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                                 )
@@ -3521,7 +3526,7 @@ export function CustomizedRoutingEditor({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value={OVERNIGHT_NONE}>— None —</SelectItem>
-                            {[...d.cities]
+                            {[...activeRoutingCities]
                               .sort((a, b) =>
                                 a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                               )
