@@ -271,6 +271,11 @@ try {
   assert.ok(pdfDraft.warnings.some((text) => text.includes("Draft")));
   assert.ok(pdfDraft.warnings.some((text) => text.includes("validity")));
   assert.throws(() => costingPdf.parseBrochureCostingPdfFragments([{page: 1, x: 1, y: 1, text: "Generic random PDF"}], "misc.pdf"), /not a recognized CRM costing/i);
+  const loginPageSource = await fs.readFile(new URL("../src/routes/login.tsx", import.meta.url), "utf8");
+  assert.match(loginPageSource, /if \(localPdfTest\) \{\s*navigate\(\{ to: LOCAL_ITINERARY_PDF_TEST_PATH, replace: true \}\);/,
+    "Local login redirects to real Itinerary Builder only in explicit local PDF test mode.");
+  assert.match(loginPageSource, /Real CRM sign-in requires Supabase environment configuration/,
+    "Real login continues to require Cloud authentication.");
   const localTestGuard = await fs.readFile(new URL("../src/lib/local-itinerary-pdf-test.ts", import.meta.url), "utf8");
   const layoutSource = await fs.readFile(new URL("../src/routes/_authenticated/route.tsx", import.meta.url), "utf8");
   assert.match(localTestGuard, /import\.meta\.env\.DEV/, "Local test is not available in production builds.");
