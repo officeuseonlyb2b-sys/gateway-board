@@ -2,7 +2,7 @@ import type { ProgramRoutingRow, SavedProgram } from "@/lib/wizard/agents-store"
 
 export type ItineraryStatus = "Routing Saved" | "Draft" | "Published";
 export type ManualSectionKey = "highlights" | "inclusions" | "exclusions" | "facts" | "notes";
-export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Excel" | "Manual";
+export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Completed Costing" | "Excel" | "Manual";
 
 export interface ItineraryDay {
   day: number;
