@@ -17,7 +17,7 @@ const normalize = (value: string): string => titleCaseCityFixes
  * section (which may have a different or incorrect multi-stop ordering).
  *
  * The visual routing column wraps each day's path into rows ~11pt apart.
- * Adjacent days are separated by >= 14pt. Multiple tours per day appear in
+ * Adjacent days are separated by > 13pt in the supported PDF template. Multiple tours per day appear in
  * separate service rows and must NOT be attached to neighbouring dates.
  *
  * Fail closed for layouts that cannot be distinguished, rather than fabricate
@@ -34,7 +34,7 @@ export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expe
   const routeGroups: PdfQuoteFragment[][] = [];
   for (const token of routeTokens) {
     const group = routeGroups.at(-1);
-    if (!group || token.y - group.at(-1)!.y > 14.2) routeGroups.push([token]);
+    if (!group || token.y - group.at(-1)!.y > 13.2) routeGroups.push([token]);
     else group.push(token);
   }
   if (routeGroups.length !== expectedDays) return [];
