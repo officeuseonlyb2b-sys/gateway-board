@@ -12,6 +12,8 @@ export interface ItineraryDay {
   overnightCity: string;
   travelMode?: string;
   tourTitles?: string[];
+  /** City-specific services extracted from a quotation; description is linked to an exact saved master entry only. */
+  tourSelections?: Array<{ city: string; title: string; description?: string; source?: "Destination Tour Master" | "Saved Costing" }>;
   meals: string;
   description: string;
   sightseeing: string;
