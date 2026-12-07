@@ -26,6 +26,7 @@ import { emptyDraft, type QuoteDraft, type RoutingDay } from "@/lib/wizard/types
 import { newProgrammeRoutingIdentity, resolveProgrammeForNewRouting, saveManualRoutingToItineraryMaster } from "@/lib/wizard/customized-routing-save";
 import { listCloudRoutings, setCloudRoutingActive, syncRoutingToCloud, toCloudProgramme, type CloudRouting } from "@/lib/crm-routing-registry";
 import { CustomizedRoutingEditor } from "@/routes/_authenticated/costing";
+import { activeDestinationRoutingCities } from "@/lib/active-routing-cities";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/brochures/itinerary-master")({
@@ -73,6 +74,9 @@ function ManualRoutingForm({ draft, set, cities, editing, saving, onSave, onCanc
   const selectCity = (value: string, onChange: (name: string) => void, placeholder: string) => (
     <select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={value} onChange={(event) => onChange(event.target.value)}>
       <option value="">{placeholder}</option>
+      {value && !cities.some((city) => city.name.trim().toLocaleLowerCase() === value.trim().toLocaleLowerCase()) && (
+        <option value={value} disabled>{value} (historical city)</option>
+      )}
       {cities.map((city) => <option key={city.id} value={city.name}>{city.name}</option>)}
     </select>
   );
@@ -101,6 +105,10 @@ function ItineraryMasterPage() {
   const brochures = useBrochures();
   const costingDrafts = useDrafts();
   const db = useDB();
+  const manualRoutingCities = useMemo(
+    () => activeDestinationRoutingCities(db.cities, db.destination_cities),
+    [db.cities, db.destination_cities],
+  );
   const user = useAuth();
   const access = useAccessProfile();
   const [records, setRecords] = useState<ItineraryRecord[]>([]);
@@ -227,7 +235,7 @@ function ItineraryMasterPage() {
           </div>
         </header>
 
-        {manualDraft && <ManualRoutingForm draft={manualDraft} set={updateManualDraft} cities={db.cities} editing={Boolean(editingManualId)} saving={savingManual} onSave={() => void saveManualRouting()} onCancel={() => { setManualDraft(null); setEditingManualId(undefined); }} />}
+        {manualDraft && <ManualRoutingForm draft={manualDraft} set={updateManualDraft} cities={manualRoutingCities} editing={Boolean(editingManualId)} saving={savingManual} onSave={() => void saveManualRouting()} onCancel={() => { setManualDraft(null); setEditingManualId(undefined); }} />}
 
         <Card className="mb-3 p-3">
           <div className="relative max-w-xl">
