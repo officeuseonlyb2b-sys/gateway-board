@@ -64,6 +64,8 @@ export interface ItineraryRecord {
   cloudSyncError?: string;
   cloudSyncedAt?: string;
   cloudActive?: boolean;
+  /** Reversible master removal marker; historical Programme identity stays reserved. */
+  cloudDeletedAt?: string | null;
   importIdentity?: string;
   importedAt?: string;
   importWarnings?: string[];
