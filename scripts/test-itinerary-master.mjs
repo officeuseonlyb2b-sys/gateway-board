@@ -271,14 +271,14 @@ try {
   assert.ok(pdfDraft.warnings.some((text) => text.includes("Draft")));
   assert.ok(pdfDraft.warnings.some((text) => text.includes("validity")));
   assert.throws(() => costingPdf.parseBrochureCostingPdfFragments([{page: 1, x: 1, y: 1, text: "Generic random PDF"}], "misc.pdf"), /not a recognized CRM costing/i);
-  const builderSource = fs.readFileSync(new URL("../src/routes/_authenticated/brochures/itineraries.tsx", import.meta.url), "utf8");
+  const builderSource = await fs.readFile(new URL("../src/routes/_authenticated/brochures/itineraries.tsx", import.meta.url), "utf8");
   assert.match(builderSource, /Upload PDF & Auto-fill/, "Main Itinerary Builder exposes the direct PDF auto-fill button.");
   assert.match(builderSource, /setRecord\(populated\)/, "PDF import populates the actual Itinerary Builder editor state.");
   assert.match(builderSource, /setPdfImportSummary\(parsed\)/, "Review warnings appear inside the same Itinerary Builder screen.");
   assert.doesNotMatch(builderSource, /pdfPreview|applyPdfCostingPreview/, "PDF workflow does not require a separate import modal.");
   assert.match(builderSource, /routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined/,
     "PDF import never impersonates authoritative Brochure prices or a saved Programme.");
-  const brochurePdfSource = fs.readFileSync(new URL("../src/lib/itinerary-costing-pdf.ts", import.meta.url), "utf8");
+  const brochurePdfSource = await fs.readFile(new URL("../src/lib/itinerary-costing-pdf.ts", import.meta.url), "utf8");
   assert.match(brochurePdfSource, /Optionals \/ Supplements|optionals = unique/, "Optional supplements can be imported.");
   assert.match(brochurePdfSource, /hotelSelectionByDay/, "Selected hotels are reviewed separately from approved hotel rates.");
   const manualContent = { ...hydrated, overview: "Keep this Overview", inclusions: ["Custom manual inclusion"], fieldSources: { ...hydrated.fieldSources, inclusions: "Manual" } };
