@@ -509,6 +509,80 @@ export async function saveCustomizedRoutingToItineraryMaster(
   };
 }
 
+
+/**
+ * Prepare a cloud-first routing revision without modifying IndexedDB.
+ * The server owns optimistic concurrency and the immutable Programme identity.
+ * Historical quotation and brochure snapshots are never rewritten here.
+ */
+export function prepareManualRoutingCloudRevision(
+  draft: QuoteDraft,
+  cities: RoutingCity[],
+  actor: string,
+  existing: ItineraryRecord,
+): ItineraryRecord {
+  if (!existing.routingSnapshot || !existing.programmeId || !existing.programmeCode) {
+    throw new Error("The existing cloud Programme identity could not be verified.");
+  }
+  if (existing.cloudActive === false || existing.cloudDeletedAt) {
+    throw new Error("Inactive or deleted routings cannot be edited.");
+  }
+  const errors = customizedRoutingSaveErrors(draft, cities);
+  if (errors.length) throw new Error(errors.join(" "));
+  const requestedCode = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
+  if (requestedCode !== existing.programmeCode.trim().toUpperCase()) {
+    throw new Error("Programme Code cannot be changed while editing an existing routing.");
+  }
+  const programme = buildProgramme(draft, cities, actor, existing.programmeCode, "Manual");
+  programme.id = existing.programmeId;
+  programme.code = existing.programmeCode;
+  const routeFingerprint = programmeRoutingFingerprint(programme);
+  if (!routeFingerprint) throw new Error("The edited routing has no valid route identity.");
+  const snapshot: ItineraryRoutingSnapshot = {
+    programmeId: programme.id,
+    programmeName: programme.name,
+    programmeCode: programme.code,
+    startCity: programme.departure_city || "",
+    endCity: programme.ending_city || "",
+    nights: programme.nights,
+    daysCount: programme.days,
+    routingSummary: programme.routing_summary,
+    routingFingerprint: routeFingerprint,
+    routing: programme.routing,
+    sourceQuotationId: "",
+    sourceType: "manual",
+    savedAt: new Date().toISOString(),
+  };
+  const base = newItinerary(programme, actor);
+  return {
+    ...base,
+    id: existing.id,
+    title: programme.name,
+    code: programme.code,
+    programmeId: programme.id,
+    programmeName: programme.name,
+    programmeCode: programme.code,
+    nights: programme.nights,
+    daysCount: programme.days,
+    startCity: programme.departure_city || "",
+    endCity: programme.ending_city || "",
+    route: programme.routing_summary,
+    days: itineraryDays(programme),
+    routingFingerprint: routeFingerprint,
+    sourceQuotationId: "",
+    routingSnapshot: snapshot,
+    status: "Routing Saved",
+    cloudActive: true,
+    updatedBy: actor,
+    costingQuoteId: undefined,
+    brochureId: undefined,
+    brochureVersionId: undefined,
+    costingVersion: undefined,
+    pricingValidity: undefined,
+    pricingCoverage: undefined,
+  };
+}
+
 /** Save a direct Itinerary Master routing without creating a quotation. */
 export async function saveManualRoutingToItineraryMaster(
   draft: QuoteDraft,
