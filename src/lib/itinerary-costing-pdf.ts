@@ -1,4 +1,5 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
+import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -130,36 +131,33 @@ export function parseBrochureCostingPdfFragments(
   if (!dayAnchors.length)
     throw new Error("The PDF has no readable Day-wise meals/route table. Upload a text-selectable CRM PDF, not a screenshot or scanned document.");
 
-  const tourPage = fragments.filter((item) => item.page === 1);
-  const tourDates = quotePdfLines(tourPage.filter((item) => item.x >= 49 && item.x < 103 && item.y > 315 && item.y < 490))
-    .filter((line)=>/^20\d\d-\d\d-\d\d$/.test(line.text)).sort((a,b)=>a.y-b.y);
-  const tourNames = (day: number): string[] => {
-    const rowY = tourDates[day-1]?.y;
-    const nextY = tourDates[day]?.y;
-    if (rowY === undefined) return [];
-    return unique(quotePdfLines(tourPage.filter((item) =>
-      item.x >= 179 && item.x < 231 && item.y >= rowY - 13 && item.y < (nextY ?? rowY + 26) - 4))
-      .map((line)=>line.text).filter((line)=>/FDCT|HDCT|Aarti|Sarafa|Tour|Sightseeing/i.test(line)));
-  };
-
+  const landDays = readLandServiceDays(fragments, dayAnchors.length);
+  const landByDay = new Map(landDays.map((item) => [item.day, item]));
+  // Route and city-specific tour titles are sourced from LAND services, not
+  // the meals matrix, where multi-stop city order may be inconsistent.
   const days: ItineraryDay[] = dayAnchors.map((anchor, index) => {
     const day = Number(anchor.text.match(/\d+/)?.[0] || index+1);
     const nextY = dayAnchors[index+1]?.y ?? anchor.y+35;
     const row = quotePdfLines(mealPage.filter((item) =>
       item.x >= 30 && item.x < 151 && item.y > anchor.y + 11 && item.y < nextY - 3));
-    const route = clean(row.map((line)=>line.text)
+    const mealRoute = clean(row.map((line)=>line.text)
       .filter((item)=>!/^20\d\d-\d\d-\d\d$|^Day\s*\d+$/i.test(item)).join(" "))
       .replace(/\s*→\s*/g," → ");
+    const landDay = landByDay.get(day);
+    const route = landDay?.route || mealRoute;
     const mealPlan = quotePdfLines(mealPage.filter((item) =>
       item.x >= 154 && item.x < 231 && item.y >= anchor.y && item.y < nextY))
       .find((line)=>/^(CP|MAP|AP|EP|AI|BB|HB|FB)$/i.test(line.text))?.text || "";
     const stay = overnightCities.get(day) || "";
-    const titles = tourNames(day);
+    const selections = landDay?.services || [];
+    const titles = unique(selections.map((service) =>
+      service.city ? service.city + " — " + service.title : service.title));
     return {
       day, title: titles.join(" + ") || (route ? "Day "+day+" — "+route : "Day "+day),
       route, cities: unique(route.split(/\s*→\s*/)),
       overnightCity: day < (durationDays || dayAnchors.length) ? stay : "",
       travelMode: "", tourTitles: titles,
+      tourSelections: selections,
       meals: mealPlan, description: "",
       sightseeing: titles.join(" · "),
       activities: "", hotelNotes: [
@@ -205,6 +203,7 @@ export function parseBrochureCostingPdfFragments(
   if (!programme) warnings.push("Programme name could not be read; please enter it manually.");
   warnings.push("Programme code is not present in this PDF; please enter the correct Programme code manually.");
   if (days.some((day) => !day.route)) warnings.push("Some day-wise routes could not be reliably read; please review them.");
+  if (!landDays.length) warnings.push("Land Services day and tour-title rows could not be mapped reliably from this PDF. Check all day tours manually.");
   if (days.some((day) => day.cities.includes("Maheshwar") && day.cities.includes("Mandu")))
     warnings.push("Check multi-stop route order (Maheshwar / Mandu) against Land Services and overnight hotel plan; PDF sections may disagree.");
   warnings.push("Detailed day-by-day narrative descriptions are absent from this pricing PDF and must be added manually or sourced from a verified saved CRM Programme.");
