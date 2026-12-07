@@ -4,6 +4,8 @@ import type { SavedQuote } from "./quotes-store";
 import { getBranding } from "./branding";
 import { inr } from "./format";
 import { buildAddonGroups } from "./addon-breakdown";
+import { ITINERARY_COSTING_UPLOAD_KIND } from "./itinerary-costing-upload";
+import { isCompletedItineraryCosting } from "./itinerary-from-costing";
 
 
 function safeName(s: string) { return (s || "").replace(/[^a-z0-9]+/gi, "_").slice(0, 60); }
@@ -80,6 +82,26 @@ export function exportQuoteExcel(q: SavedQuote): void {
   const route = safeName(q.cities.join("-") || "Tour");
   const date = new Date().toISOString().slice(0, 10);
   XLSX.writeFile(wb, `Quote_${q.quote_number}_${route}_${date}.xlsx`);
+}
+
+/**
+ * Internal-only, full-fidelity source for the Itinerary Builder upload.
+ * Standard Cost Sheet Excel does not carry all descriptions/inclusions.
+ * This private JSON retains the immutable costing snapshot, including its
+ * commercial data; do not send the downloaded file to customers.
+ */
+export function exportCompletedCostingForItinerary(quote: SavedQuote): void {
+  if (!isCompletedItineraryCosting(quote))
+    throw new Error("Only a completed costing with saved routing can be exported for Itinerary Builder.");
+  const envelope = { kind: ITINERARY_COSTING_UPLOAD_KIND, schemaVersion: 1, quote };
+  const blob = new Blob([JSON.stringify(envelope)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const filename = safeName(quote.display_number || quote.quote_number || quote.id) || "completed-costing";
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `CRM_Completed_Costing_${filename}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export function exportAllQuotesExcel(list: SavedQuote[]): void {
