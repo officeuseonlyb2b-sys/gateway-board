@@ -31,6 +31,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth, useAuthLifecycle } from "@/lib/auth-mock";
 import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itinerary-import";
+import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
+import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
 import { useSavedQuotes } from "@/lib/quotes-store";
@@ -114,6 +116,8 @@ function ItineraryMasterPage() {
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
+  const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
   const [importTarget, setImportTarget] = useState<ItineraryRecord | null>(null);
   const [importAction, setImportAction] = useState<"update" | "copy" | null>(null);
   const [replaceImportFields, setReplaceImportFields] = useState<ImportContentField[]>([]);
@@ -133,6 +137,7 @@ function ItineraryMasterPage() {
   const [priceDate, setPriceDate] = useState("");
   const bannerInput = useRef<HTMLInputElement>(null);
   const workbookInput = useRef<HTMLInputElement>(null);
+  const pdfCostingInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
@@ -409,6 +414,54 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  const handlePdfCosting = async (file?: File) => {
+    if (!file) return;
+    setPdfLoading(true);
+    try {
+      const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
+      const enrichment = enrichPdfItineraryFromTourMaster(
+        parsed.data.days || [],
+        db.destination_cities || [],
+        db.destination_tours || [],
+      );
+      if (enrichment.unavailable.length) parsed.warnings.push(
+        enrichment.unavailable.length + " tour description(s) could not be matched to the active same-city Destination & Tours Master. Review these days manually.",
+      );
+      const source = { ...parsed.data, days: enrichment.days };
+      if (!source.title || !source.days?.length || !source.daysCount) {
+        toast.error("PDF is missing essential itinerary details. Nothing changed.");
+        return;
+      }
+      if (record.status === "Published" && !window.confirm("Create a NEW draft from this PDF? The published itinerary stays unchanged.")) return;
+      if (record.status !== "Published" && (record.title || record.days.length) &&
+          !window.confirm("Import PDF into a NEW itinerary draft? Your current itinerary will not be overwritten.")) return;
+      const base = newItinerary(undefined, actor);
+      const populated: ItineraryRecord = {
+        ...base, ...source,
+        id: base.id,
+        title: source.title,
+        code: "",
+        overview: "",
+        banner: undefined,
+        programmeId: "", programmeCode: "", programmeName: source.title,
+        costingQuoteId: undefined, costingVersion: undefined,
+        brochureId: undefined, brochureVersionId: undefined,
+        routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined,
+        routingSnapshot: undefined, portalSnapshot: undefined, portalPublication: undefined,
+        status: "Draft",
+      };
+      setRecord(populated);
+      setHasSelection(false);
+      setPdfImportSummary(parsed);
+      setTab("plan");
+      requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      toast.success("PDF imported: " + populated.days.length + " itinerary days. Verify source details before saving.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not read this Brochure Costing PDF.");
+    } finally {
+      setPdfLoading(false);
+    }
+  };
   const handleWorkbook = async (file?: File) => {
     if (!file) return;
     try {
@@ -629,15 +682,17 @@ function ItineraryMasterPage() {
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border bg-white text-slate-800 shadow-sm"><MapIcon className="h-5 w-5" /></div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">Itinerary Builder</h1>
-              <p className="text-xs text-slate-500 sm:text-sm">Create, link, and manage reusable brochure itineraries from Excel or manual entry.</p>
+              <p className="text-xs text-slate-500 sm:text-sm">Upload Brochure Costing PDF to auto-fill the original CRM Itinerary Builder; Overview and Banner remain manual.</p>
             </div>
           </div>
           <div className="flex gap-2">
+            <input ref={pdfCostingInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void handlePdfCosting(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <input ref={workbookInput} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(event) => { void handleWorkbook(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf(true)}><FileText className="mr-2 h-4 w-4" />Preview PDF</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf()}><FileDown className="mr-2 h-4 w-4" />Download PDF</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf(false, "customer")}>Customer PDF</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf(false, "itinerary")}>Itinerary Only</Button>
+            <Button type="button" variant="outline" className="h-9 border-indigo-300 bg-indigo-50 text-xs font-bold text-indigo-900" disabled={pdfLoading} onClick={() => pdfCostingInput.current?.click()}><Upload className="mr-2 h-4 w-4" />{pdfLoading ? "Reading PDF…" : "Upload Brochure PDF"}</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => workbookInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Import Excel / CSV</Button>
             <Button className="h-9 text-xs" onClick={startNew}><Plus className="mr-2 h-4 w-4" />New Itinerary</Button>
           </div>
@@ -706,6 +761,10 @@ function ItineraryMasterPage() {
         </Card>
         </>}
 
+        {pdfImportSummary && <section className="mb-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-xs" role="status">
+          <strong>PDF imported:</strong> {pdfImportSummary.fileName} · {record.days.length} days. This is a draft; PDF does not authorize pricing or Portal publication.
+          {pdfImportSummary.warnings.length > 0 && <details className="mt-2" open><summary className="cursor-pointer font-semibold text-amber-900">Review required ({pdfImportSummary.warnings.length})</summary><ul className="mt-2 list-disc pl-4">{pdfImportSummary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+        </section>}
         <section className="mb-4 grid grid-cols-4 rounded-lg border bg-white p-3 text-center text-[11px] shadow-sm">
           {[Boolean(record.programmeId), Boolean(record.brochureVersionId), Boolean(record.overview && record.days.length), false].map((done, index) => <div key={index} className={`relative px-1 ${index ? "border-l" : ""}`}><div className={`mx-auto mb-1 flex h-6 w-6 items-center justify-center rounded-full font-bold ${done ? "bg-emerald-500 text-white" : index === [Boolean(record.programmeId), Boolean(record.brochureVersionId), Boolean(record.overview && record.days.length), false].findIndex(Boolean) ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-600"}`}>{done ? "✓" : index + 1}</div><div className="font-semibold">{["Link Programme", "Link Brochure Costing", "Add / Edit Content", "Push to Portal"][index]}</div></div>)}
         </section>
