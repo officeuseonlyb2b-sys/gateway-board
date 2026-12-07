@@ -257,6 +257,48 @@ try {
     { page: 6, x: 64, y: 213, text: "Currency & Pricing: All rates are quoted in INR." },
     { page: 7, x: 74, y: 98, text: "Brochure published travel validity missing or invalid." },
   ];
+  const landReader = await vite.ssrLoadModule("/src/lib/pdf-land-service-mapping.ts");
+  const tourEnrichment = await vite.ssrLoadModule("/src/lib/pdf-tour-master-enrichment.ts");
+  const src = (x,y,text) => ({page:1,x,y,text});
+  const sampleLand = [
+    ...[336,367.5,411,443.4,472.5].map((y,i)=>src(50,y,"2026-12-0"+(i+1))),
+    ...[
+      [328.7,"Indore →"],[341.2,"Ujjain"],[354.9,"Ujjain →"],[367.5,"Omkareshw"],[378.7,"ar"],
+      [393.7,"Omkareshw"],[405,"ar →"],[416.2,"Maheshwar"],[427.5,"→ Mandu"],
+      [443.4,"Mandu →"],[456,"Indore"],[472.5,"Indore"],
+    ].map(([y,text])=>src(103,y,text)),
+    ...[
+      [336,"Ujjain"],[356.2,"Omkar"],[367.5,"eshwa"],[378.7,"r"],
+      [396,"Mahes"],[407.2,"hwar"],[426,"Mandu"],[442.5,"Indore"],[457.5,"Mandu"],[472.5,"Indore"]
+    ].map(([y,text])=>src(152,y,text)),
+    ...[
+      [336,"FDCT + Aarti"],[367.5,"FDCT + Aarti"],[402,"HDCT"],[426,"PM HDCT"],
+      [442.5,"Night Sarafa"],[457.5,"AM HDCT"],[472.5,"AM HDCT"],
+    ].map(([y,text])=>src(183,y,text)),
+  ];
+  const mappedLand = landReader.readLandServiceDays(sampleLand,5);
+  assert.equal(mappedLand.length,5,"5 land-service day groups must survive wrapped route cities.");
+  assert.deepEqual(mappedLand.map((day)=>day.services.length),[1,1,2,2,1],
+    "Day 3 and 4 each keep their two city-specific tour titles.");
+  assert.deepEqual(mappedLand[2].services.map((tour)=>tour.city+" — "+tour.title),
+    ["Maheshwar — HDCT","Mandu — PM HDCT"]);
+  assert.deepEqual(mappedLand[3].services.map((tour)=>tour.city+" — "+tour.title),
+    ["Indore — Night Sarafa","Mandu — AM HDCT"]);
+  assert.match(mappedLand[2].route,/Omkareshwar.*Maheshwar.*Mandu/,
+    "Land-route order, not incorrect Meals routing, remains authoritative.");
+  const enriched = tourEnrichment.enrichPdfItineraryFromTourMaster([
+    {day:3,title:"Maheshwar — HDCT + Mandu — PM HDCT",route:mappedLand[2].route,
+      cities:["Omkareshwar","Maheshwar","Mandu"],overnightCity:"Mandu",meals:"CP",
+      description:"",sightseeing:"",activities:"",hotelNotes:"",
+      tourSelections:mappedLand[2].services},
+  ],[{id:"ma",name:"Maheshwar"},{id:"md",name:"Mandu"},{id:"old",name:"Old",retired_at:"today"}],
+  [{id:"t1",city_id:"ma",title:"HDCT",description:"Verified Maheshwar Tour Master text"},
+   {id:"t2",city_id:"md",title:"PM HDCT",description:"Verified Mandu Tour Master text",archived_at:"2026-12-01"}]);
+  assert.equal(enriched.matched,1);
+  assert.equal(enriched.unavailable.length,1);
+  assert.match(enriched.days[0].description,/Verified Maheshwar Tour Master text/);
+  assert.doesNotMatch(enriched.days[0].description,/Verified Mandu Tour Master text/,
+    "Archived tour descriptions are never imported.");
   const pdfDraft = costingPdf.parseBrochureCostingPdfFragments(pdfFragments, "CRM-quotation.pdf");
   assert.equal(pdfDraft.data.days.length, 5, "PDF review auto-populates five day rows.");
   assert.equal(pdfDraft.data.nights, 4);
