@@ -85,84 +85,86 @@ export function parseBrochureCostingPdfFragments(
   const routeSummary = clean(routeHeader?.text.match(/Routing\s*:\s*(.*?)(?:\s*·\s*Tour type\b|$)/i)?.[1] || "");
   const isDraft = page1.some((fragment) => /^Draft$/i.test(clean(fragment.text)));
 
-  const stayPage = fragments.filter((item) => item.page === 2);
+  // Coordinates correspond to the landscape CRM Final Quotation Review
+  // template (842 × 595pt). Page 1 = land tours, 3 = accommodation,
+  // 4 = day/meal routing, 4–5 = consolidated inclusions/exclusions,
+  // 6–7 = Please Note. The extraction is read-only and non-authoritative.
+  const stayPage = fragments.filter((item) => item.page === 3);
   const overnightCities = new Map<number, string>();
-  // PDF.js can split visual cell text "Day 1" into separate "Day" and "1" items.
-  const nightLabels = quotePdfLines(stayPage.filter((item) => item.x < 75 && item.y > 340 && item.y < 475))
-    .filter((line) => /^Day\s+\d+$/i.test(line.text));
-  for (const label of nightLabels) {
-    const number = Number(label.text.match(/\d+/)?.[0]);
-    const city = textNear(stayPage, 272, 412, label.y + 1, label.y + 18);
-    if (number && city && !/ROUTING CITY/i.test(city)) overnightCities.set(number, city);
+  const stayDays = quotePdfLines(stayPage.filter((item) => item.x < 90 && item.y >= 54 && item.y < 280))
+    .filter((line) => /^Day\s+\d+$/i.test(line.text)).sort((a,b)=>a.y-b.y);
+  for (const [i, label] of stayDays.entries()) {
+    const day = Number(label.text.match(/\d+/)?.[0]);
+    const nextY = stayDays[i+1]?.y ?? label.y + 60;
+    const cityWords = quotePdfLines(stayPage.filter((item) =>
+      item.x >= 31 && item.x < 110 && item.y > label.y + 12 && item.y < nextY - 5));
+    const city = cityWords.filter((line) =>
+      !/^20\d\d-\d\d-\d\d$|^Day \d+$/.test(line.text)).map((line)=>line.text).join(" ").trim();
+    if (day && city) overnightCities.set(day,city);
   }
-  const missingHotels = quotePdfLines(stayPage.filter((item) => item.x > 405 && item.x < 515 && item.y > 340 && item.y < 475))
-    .filter((line) => /Not selected/i.test(line.text)).length;
+  const missingHotels = quotePdfLines(stayPage.filter((item) =>
+    item.x >= 253 && item.x < 475 && item.y >= 70 && item.y < 285))
+    .filter((line) => /Brochure Rate Not Configured/i.test(line.text)).length;
 
   const mealPage = fragments.filter((item) => item.page === 4);
-  const dayAnchors = quotePdfLines(mealPage.filter((item) => item.x < 90 && item.y < 265))
+  const dayAnchors = quotePdfLines(mealPage.filter((item) => item.x < 77 && item.y >= 66 && item.y < 247))
     .filter((line) => /^Day\s+\d+$/i.test(line.text))
-    .sort((a, b) => a.y - b.y);
+    .sort((a,b)=>a.y-b.y);
   if (!dayAnchors.length)
     throw new Error("The PDF has no readable Day-wise meals/route table. Upload a text-selectable CRM PDF, not a screenshot or scanned document.");
 
   const tourPage = fragments.filter((item) => item.page === 1);
-  const tourDates = quotePdfLines(tourPage.filter((item) => item.x >= 49 && item.x < 105 && item.y > 315 && item.y < 490))
-    .filter((line) => /^20\d\d-\d\d-\d\d$/.test(line.text))
-    .sort((a, b) => a.y - b.y);
-  const tourNames = (day: number) => {
-    const start = tourDates[day - 1]?.y;
-    const next = tourDates[day]?.y;
-    if (!start) return [];
-    return unique(tourPage.filter((item) => item.x >= 180 && item.x < 240 &&
-      item.y >= start - 11 && item.y < (next ?? start + 36) - 7 &&
-      /FDCT|HDCT|Aarti|Sarafa|tour|sightseeing/i.test(item.text))
-      .map((item) => item.text));
+  const tourDates = quotePdfLines(tourPage.filter((item) => item.x >= 49 && item.x < 103 && item.y > 315 && item.y < 490))
+    .filter((line)=>/^20\d\d-\d\d-\d\d$/.test(line.text)).sort((a,b)=>a.y-b.y);
+  const tourNames = (day: number): string[] => {
+    const rowY = tourDates[day-1]?.y;
+    const nextY = tourDates[day]?.y;
+    if (rowY === undefined) return [];
+    return unique(quotePdfLines(tourPage.filter((item) =>
+      item.x >= 179 && item.x < 231 && item.y >= rowY - 13 && item.y < (nextY ?? rowY + 26) - 4))
+      .map((line)=>line.text).filter((line)=>/FDCT|HDCT|Aarti|Sarafa|Tour|Sightseeing/i.test(line)));
   };
 
   const days: ItineraryDay[] = dayAnchors.map((anchor, index) => {
-    const day = Number(anchor.text.match(/\d+/)?.[0] || index + 1);
-    const nextY = dayAnchors[index + 1]?.y ?? anchor.y + 45;
-    const route = mealPage.filter((item) => item.x < 152 && item.y >= anchor.y + 9 && item.y < nextY)
-      .sort((a, b) => a.y - b.y || a.x - b.x)
-      .map((item) => clean(item.text))
-      .filter((text) => text && !/^20\d\d-\d\d-\d\d$|^Day\s*\d+$/i.test(text))
-      .join(" ").replace(/\s*→\s*/g, " → ").trim();
-    const mealPlan = mealPage.filter((item) => item.x >= 150 && item.x < 230 && item.y >= anchor.y + 2 && item.y < nextY)
-      .find((item) => /^(CP|MAP|AP|EP|AI|BB|HB|FB)$/i.test(clean(item.text)))?.text || "";
-    const hotels = overnightCities.get(day) || "";
+    const day = Number(anchor.text.match(/\d+/)?.[0] || index+1);
+    const nextY = dayAnchors[index+1]?.y ?? anchor.y+35;
+    const row = quotePdfLines(mealPage.filter((item) =>
+      item.x >= 30 && item.x < 151 && item.y > anchor.y + 11 && item.y < nextY - 3));
+    const route = clean(row.map((line)=>line.text)
+      .filter((item)=>!/^20\d\d-\d\d-\d\d$|^Day\s*\d+$/i.test(item)).join(" "))
+      .replace(/\s*→\s*/g," → ");
+    const mealPlan = quotePdfLines(mealPage.filter((item) =>
+      item.x >= 154 && item.x < 231 && item.y >= anchor.y && item.y < nextY))
+      .find((line)=>/^(CP|MAP|AP|EP|AI|BB|HB|FB)$/i.test(line.text))?.text || "";
+    const stay = overnightCities.get(day) || "";
     const titles = tourNames(day);
     return {
-      day,
-      title: titles.length ? titles.join(" + ") : route ? "Day " + day + " — " + route : "Day " + day,
-      route,
-      cities: unique(route.split(/\s*→\s*/)),
-      overnightCity: day < (durationDays || dayAnchors.length) ? hotels : "",
-      meals: mealPlan,
-      description: "", // Full narrative is absent from the quotation review PDF.
+      day, title: titles.join(" + ") || (route ? "Day "+day+" — "+route : "Day "+day),
+      route, cities: unique(route.split(/\s*→\s*/)),
+      overnightCity: day < (durationDays || dayAnchors.length) ? stay : "",
+      travelMode: "", tourTitles: titles,
+      meals: mealPlan, description: "",
       sightseeing: titles.join(" · "),
-      activities: "",
-      hotelNotes: hotels ? "Overnight: " + hotels + (day <= missingHotels ? " (hotel selection/rate to be verified)" : "") : "",
+      activities: "", hotelNotes: stay ? "Overnight: "+stay : "",
     };
   });
 
   const inclusions = unique([
-    ...paragraphs(fragments, 4, 55, 421, 470, 590),
-    ...paragraphs(fragments, 5, 57, 420, 15, 250),
+    ...paragraphs(fragments, 4, 60, 415, 473, 590),
+    ...paragraphs(fragments, 5, 58, 426, 18, 243),
   ]).filter((item) => !/^(?:Transport|Taxes|Accommodation\s*&\s*Meal Plan)$/i.test(item));
   const exclusions = unique([
-    ...paragraphs(fragments, 4, 452, 829, 470, 590),
-    ...paragraphs(fragments, 5, 450, 829, 15, 165),
+    ...paragraphs(fragments, 4, 451, 830, 473, 590),
+    ...paragraphs(fragments, 5, 453, 830, 18, 160),
   ]).filter((item) => !/^General Exclusions$/i.test(item));
-  const optionals = unique(paragraphs(fragments, 5, 59, 600, 326, 463))
-    .filter((item) => !/^Accommodation\s*&\s*Meal Plan$/i.test(item));
+  const optionals: string[] = []; // No dedicated optional-supplements list appears in this PDF.
   const pleaseNotes = unique([
-    ...paragraphs(fragments, 6, 59, 818, 205, 590),
-    ...paragraphs(fragments, 7, 59, 818, 15, 68),
+    ...paragraphs(fragments, 6, 60, 825, 208, 592),
+    ...paragraphs(fragments, 7, 60, 820, 18, 67),
   ]);
   const reviewAlerts = unique([
-    ...paragraphs(fragments, 5, 65, 822, 491, 595),
-    ...paragraphs(fragments, 6, 68, 820, 15, 137),
-    ...paragraphs(fragments, 7, 68, 820, 91, 190),
+    ...paragraphs(fragments, 6, 68, 820, 17, 125),
+    ...paragraphs(fragments, 7, 68, 820, 95, 193),
   ]);
 
   const warnings: string[] = [];
