@@ -315,21 +315,22 @@ try {
   assert.throws(() => costingPdf.parseBrochureCostingPdfFragments([{page: 1, x: 1, y: 1, text: "Generic random PDF"}], "misc.pdf"), /not a recognized CRM costing/i);
   const loginPageSource = await fs.readFile(new URL("../src/routes/login.tsx", import.meta.url), "utf8");
   const layoutSource = await fs.readFile(new URL("../src/routes/_authenticated/route.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(loginPageSource, /localPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH/,
-    "Original CRM login must have no PDF-specific redirect.");
-  assert.match(layoutSource, /<AppSidebar \/>/, "Original full CRM sidebar retained.");
-  assert.match(layoutSource, /<TopBar \/>/, "Original top bar retained.");
-  assert.doesNotMatch(layoutSource, /isLocalPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH/,
-    "Authenticated CRM layout must not be replaced with a fake test shell.");
+  const sidebarSource = await fs.readFile(new URL("../src/components/AppSidebar.tsx", import.meta.url), "utf8");
+  assert.match(layoutSource, /<AppSidebar\s*\/>/, "Original CRM sidebar must remain.");
+  assert.match(layoutSource, /<TopBar\s*\/>/, "Original CRM top bar must remain.");
+  assert.match(layoutSource, /auth\.ready\(\)/, "Authenticated route guard remains.");
+  assert.doesNotMatch(layoutSource, /isLocalItineraryPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH|LOCAL TEST MODE/, "Temporary test shell must be removed.");
+  assert.doesNotMatch(loginPageSource, /isLocalItineraryPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH/, "Original CRM login must not redirect to test shell.");
+  assert.match(sidebarSource, /label: "Destinations & Tours"/, "Destination & Tours remains.");
+  assert.match(sidebarSource, /label: "Itinerary Builder"/, "Itinerary Builder remains inside CRM.");
   const builderSource = await fs.readFile(new URL("../src/routes/_authenticated/brochures/itineraries.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(builderSource, /localPdfTest|isLocalItineraryPdfTest/,
-    "PDF importer is inside the original authenticated Builder, not an isolated test version.");
-  assert.match(builderSource, /Upload PDF & Auto-fill/, "Main Itinerary Builder exposes the direct PDF auto-fill button.");
-  assert.match(builderSource, /setRecord\(populated\)/, "PDF import populates the actual Itinerary Builder editor state.");
-  assert.match(builderSource, /setPdfImportSummary\(parsed\)/, "Review warnings appear inside the same Itinerary Builder screen.");
-  assert.doesNotMatch(builderSource, /pdfPreview|applyPdfCostingPreview/, "PDF workflow does not require a separate import modal.");
-  assert.match(builderSource, /routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined/,
-    "PDF import never impersonates authoritative Brochure prices or a saved Programme.");
+  assert.doesNotMatch(builderSource, /localPdfTest|isLocalItineraryPdfTest/, "PDF Builder must use normal CRM auth and data.");
+  assert.match(builderSource, /Upload PDF & Auto-fill/, "Upload lives inside existing Builder.");
+  assert.match(builderSource, /setRecord\(populated\)/, "PDF auto-fills Builder.");
+  assert.match(builderSource, /setPdfImportSummary\(parsed\)/, "PDF warnings stay in Builder.");
+  assert.match(builderSource, /enrichPdfItineraryFromTourMaster/, "City-specific active Master descriptions enrich days.");
+  assert.doesNotMatch(builderSource, /pdfPreview|applyPdfCostingPreview/, "No separate PDF modal.");
+  assert.match(builderSource, /routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined/, "PDF cannot authorize pricing.");
   const brochurePdfSource = await fs.readFile(new URL("../src/lib/itinerary-costing-pdf.ts", import.meta.url), "utf8");
   assert.match(brochurePdfSource, /Optionals \/ Supplements|optionals = unique/, "Optional supplements can be imported.");
   assert.match(brochurePdfSource, /hotelSelectionByDay/, "Selected hotels are reviewed separately from approved hotel rates.");
