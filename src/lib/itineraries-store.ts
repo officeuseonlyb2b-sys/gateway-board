@@ -2,7 +2,7 @@ import type { ProgramRoutingRow, SavedProgram } from "@/lib/wizard/agents-store"
 
 export type ItineraryStatus = "Routing Saved" | "Draft" | "Published";
 export type ManualSectionKey = "highlights" | "inclusions" | "exclusions" | "facts" | "notes";
-export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Excel" | "Manual";
+export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Excel" | "PDF" | "Manual";
 
 export interface ItineraryDay {
   day: number;
@@ -12,6 +12,7 @@ export interface ItineraryDay {
   overnightCity: string;
   travelMode?: string;
   tourTitles?: string[];
+  tourSelections?: Array<{ city: string; title: string; description?: string; source?: "Destination Tour Master" | "Saved Costing" }>;
   meals: string;
   description: string;
   sightseeing: string;
