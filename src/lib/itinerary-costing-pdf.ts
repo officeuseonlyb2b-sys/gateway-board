@@ -89,6 +89,23 @@ export function parseBrochureCostingPdfFragments(
   // template (842 × 595pt). Page 1 = land tours, 3 = accommodation,
   // 4 = day/meal routing, 4–5 = consolidated inclusions/exclusions,
   // 6–7 = Please Note. The extraction is read-only and non-authoritative.
+  const hotelPlanPage = fragments.filter((item) => item.page === 2);
+  const hotelSelectionByDay = new Map<number, string>();
+  const hotelPlanDays = quotePdfLines(hotelPlanPage.filter((item) =>
+    item.x < 75 && item.y >= 344 && item.y < 472))
+    .filter((line) => /^Day\s+\d+$/i.test(line.text))
+    .sort((a, b) => a.y - b.y);
+  for (const label of hotelPlanDays) {
+    const day = Number(label.text.match(/\d+/)?.[0]);
+    const selected = quotePdfLines(hotelPlanPage.filter((item) =>
+      item.x >= 413 && item.x < 655 && Math.abs(item.y - label.y) < 9))
+      .map((line) => line.text).join(" ").trim();
+    if (day && selected) hotelSelectionByDay.set(day, selected);
+  }
+  const transportOptions = unique(quotePdfLines(hotelPlanPage.filter((item) =>
+    item.x >= 33 && item.x < 270 && item.y >= 60 && item.y < 115))
+    .map((line) => line.text)
+    .filter((line) => /^Option\s+\d+\b/i.test(line)));
   const stayPage = fragments.filter((item) => item.page === 3);
   const overnightCities = new Map<number, string>();
   const stayDays = quotePdfLines(stayPage.filter((item) => item.x < 90 && item.y >= 54 && item.y < 280))
@@ -145,7 +162,13 @@ export function parseBrochureCostingPdfFragments(
       travelMode: "", tourTitles: titles,
       meals: mealPlan, description: "",
       sightseeing: titles.join(" · "),
-      activities: "", hotelNotes: stay ? "Overnight: "+stay : "",
+      activities: "", hotelNotes: [
+        stay ? "Overnight: "+stay : "",
+        hotelSelectionByDay.get(day) && !/No hotel charge/i.test(hotelSelectionByDay.get(day) || "")
+          ? "Hotel: "+hotelSelectionByDay.get(day) : "",
+        hotelSelectionByDay.get(day) === "Not selected"
+          ? "Hotel and Brochure rate pending verification" : "",
+      ].filter(Boolean).join(" · "),
     };
   });
 
@@ -157,19 +180,23 @@ export function parseBrochureCostingPdfFragments(
     ...paragraphs(fragments, 4, 451, 830, 473, 590),
     ...paragraphs(fragments, 5, 453, 830, 18, 160),
   ]).filter((item) => !/^General Exclusions$/i.test(item));
-  const optionals: string[] = []; // No dedicated optional-supplements list appears in this PDF.
+  const optionals = unique(paragraphs(fragments, 5, 60, 819, 328, 460))
+    .filter((item) => !/^Accommodation\s*&\s*Meal Plan$/i.test(item));
   const pleaseNotes = unique([
     ...paragraphs(fragments, 6, 60, 825, 208, 592),
     ...paragraphs(fragments, 7, 60, 820, 18, 67),
   ]);
   const reviewAlerts = unique([
+    ...paragraphs(fragments, 5, 68, 820, 492, 595),
     ...paragraphs(fragments, 6, 68, 820, 17, 125),
     ...paragraphs(fragments, 7, 68, 820, 95, 193),
   ]);
 
   const warnings: string[] = [];
   if (isDraft) warnings.push("This is a Draft Final Quotation Review, not approved Brochure Costing.");
-  if (missingHotels) warnings.push(missingHotels + " night(s) show 'Not selected' hotel in this PDF.");
+  const unselectedHotels = [...hotelSelectionByDay.values()].filter((name) => /^Not selected$/i.test(name)).length;
+  if (unselectedHotels) warnings.push(unselectedHotels + " night(s) show 'Not selected' hotel in this PDF.");
+  if (missingHotels) warnings.push("Brochure hotel rate validity needs verification for " + missingHotels + " night(s).");
   if (/Rate Not Configured|Brochure Rate Not Configured/i.test(allText))
     warnings.push("Brochure hotel rates are not fully configured. No Portal selling price was imported.");
   if (/published travel validity.*missing or invalid/i.test(allText))
@@ -178,6 +205,8 @@ export function parseBrochureCostingPdfFragments(
   if (!programme) warnings.push("Programme name could not be read; please enter it manually.");
   warnings.push("Programme code is not present in this PDF; please enter the correct Programme code manually.");
   if (days.some((day) => !day.route)) warnings.push("Some day-wise routes could not be reliably read; please review them.");
+  if (days.some((day) => day.cities.includes("Maheshwar") && day.cities.includes("Mandu")))
+    warnings.push("Check multi-stop route order (Maheshwar / Mandu) against Land Services and overnight hotel plan; PDF sections may disagree.");
   warnings.push("Detailed day-by-day narrative descriptions are absent from this pricing PDF and must be added manually or sourced from a verified saved CRM Programme.");
   warnings.push("PDF import is editable content only. It does not grant a valid Brochure pricing snapshot, approval, or Portal publication.");
 
@@ -202,6 +231,7 @@ export function parseBrochureCostingPdfFragments(
     highlights: [],
     facts: unique([
       travellerBasis ? "Traveller basis: " + travellerBasis : "",
+      ...transportOptions.map((item) => "Transport choice — " + item + " (selection/rate must be confirmed)"),
       "Source: CRM quotation review PDF" + (quoteNumber ? " · " + quoteNumber : ""),
     ]),
     notes: noteItems,
