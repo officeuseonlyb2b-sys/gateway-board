@@ -44,7 +44,9 @@ export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expe
   return routeGroups.map((group, index) => {
     const start = group[0].y;
     const end = routeGroups[index + 1]?.[0].y ?? 485;
-    const rowTokens = services.filter((f) => f.y >= start - 2 && f.y < end - 1).sort((a,b) => a.y-b.y || a.x-b.x);
+    // The visual city/service subrow may extend slightly above/below a route row.
+    // Limit each service to this day's land table, never the next day.
+    const rowTokens = services.filter((f) => f.y >= start - 3 && f.y < end - 3).sort((a,b) => a.y-b.y || a.x-b.x);
     const serviceLines: Array<{ y: number; words: string[] }> = [];
     for (const token of rowTokens) {
       const line = serviceLines.at(-1);
@@ -54,8 +56,10 @@ export function readLandServiceDays(fragments: readonly PdfQuoteFragment[], expe
     const parsedServices = serviceLines
       .map((line) => {
         const title = normalize(line.words.join(" "));
-        const cities = cityTokens.filter((f) => Math.abs(f.y - line.y) <= 12.8 && f.y >= start - 2 && f.y < end - 1)
-          .sort((a,b)=>a.y-b.y).map((f)=>f.text);
+        const candidates = cityTokens.filter((f) =>
+          Math.abs(f.y - line.y) <= 15 && f.y >= start - 3 && f.y < end - 3);
+        // Multi-line city names should only attach to the nearest service row.
+        const cities = candidates.sort((a,b)=>a.y-b.y).map((f)=>f.text);
         return {city:normalize(cities.join(" ")),title};
       })
       .filter((s) => s.title && !/^(?:base|markup|gst|final total)$/i.test(s.title));
