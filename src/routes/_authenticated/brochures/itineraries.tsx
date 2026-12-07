@@ -32,6 +32,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth, useAuthLifecycle } from "@/lib/auth-mock";
 import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itinerary-import";
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
+import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -124,6 +125,8 @@ function ItineraryMasterPage() {
   const [programmeSearch, setProgrammeSearch] = useState("");
   const [costingSearch, setCostingSearch] = useState("");
   const [uploadedCosting, setUploadedCosting] = useState<SavedQuote | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<PdfCostingDraft | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -147,6 +150,7 @@ function ItineraryMasterPage() {
   const bannerInput = useRef<HTMLInputElement>(null);
   const workbookInput = useRef<HTMLInputElement>(null);
   const completedCostingInput = useRef<HTMLInputElement>(null);
+  const pdfCostingInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
@@ -430,6 +434,61 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  const handlePdfCosting = async (file?: File) => {
+    if (!file) return;
+    if (record.status === "Published") {
+      toast.error("Published itineraries cannot be overwritten. Create a new editable draft.");
+      return;
+    }
+    setPdfLoading(true);
+    try {
+      setPdfPreview(await parseBrochureCostingPdf(await file.arrayBuffer(), file.name));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Unable to read this CRM Brochure Costing PDF.");
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const applyPdfCostingPreview = () => {
+    if (!pdfPreview) return;
+    if (record.status === "Published") {
+      toast.error("Published itineraries are protected.");
+      return;
+    }
+    if (record.routingSnapshot) {
+      toast.error("This record is linked to a protected saved routing. Create a new itinerary to import the PDF safely.");
+      return;
+    }
+    const source = pdfPreview.data;
+    const existingContent = Boolean(record.costingQuoteId || record.programmeId || record.days.length || record.overview || record.banner || record.inclusions.length || record.exclusions.length);
+    if (existingContent && !window.confirm("Import the extracted PDF fields into this draft? Existing route, day plan and sourced notes will be replaced. Your manually authored Overview and Banner will remain.")) return;
+    const updated: ItineraryRecord = {
+      ...record,
+      ...source,
+      id: record.id,
+      title: source.title || record.title,
+      code: source.code || "",
+      overview: record.overview,
+      banner: record.banner,
+      // A quotation-review PDF has no server-authoritative identity or rates.
+      programmeId: "", programmeCode: "", programmeName: source.title || "",
+      costingQuoteId: undefined, costingVersion: undefined,
+      brochureId: undefined, brochureVersionId: undefined,
+      routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined,
+      portalSnapshot: undefined, portalPublication: undefined,
+      status: "Draft",
+      fieldSources: { ...source.fieldSources, ...(record.overview ? { overview: "Manual" as const } : {}) },
+    };
+    setRecord(updated);
+    setUploadedCosting(null);
+    setProgrammeSearch("");
+    setCostingSearch("");
+    setPdfPreview(null);
+    setTab("plan");
+    toast.success("PDF fields auto-filled into an editable draft. Review the warnings and add missing narrative descriptions, Programme code, Overview and Banner. Portal pricing remains unlinked.", { duration: 11000 });
+  };
+
   const uploadCompletedCosting = async (file?: File) => {
     if (!file) return;
     if (record.status === "Published") {
@@ -804,6 +863,14 @@ function ItineraryMasterPage() {
               <Field className="md:col-span-3" label={`Itinerary Title *${record.fieldSources?.title === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.title} onChange={(event) => update("title", event.target.value)} placeholder="Enter itinerary title" /></Field>
               <Field className="md:col-span-3" label={`Code *${record.fieldSources?.code === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.code} onChange={(event) => update("code", event.target.value)} placeholder="e.g. EXBHP03" /></Field>
 
+              <div className="md:col-span-6 rounded-lg border border-indigo-200 bg-indigo-50/70 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div><h3 className="text-sm font-semibold text-slate-900">Upload Brochure Costing PDF</h3><p className="mt-1 text-xs text-slate-600">Upload the CRM Final Quotation Review PDF. We will extract package basics, day routes, meal plans, inclusions, exclusions, optionals and Please Note into an editable itinerary draft.</p></div>
+                  <input ref={pdfCostingInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void handlePdfCosting(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+                  <Button type="button" disabled={pdfLoading} className="h-9 shrink-0" onClick={() => pdfCostingInput.current?.click()}><Upload className="mr-2 h-4 w-4" />{pdfLoading ? "Reading PDF…" : "Upload PDF"}</Button>
+                </div>
+                <p className="mt-2 text-[11px] text-amber-900">Draft or incomplete PDF is content-only: missing narratives, hotel rates and final prices require review. This upload does not approve or publish a package.</p>
+              </div>
               <div className="md:col-span-6 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -970,6 +1037,16 @@ function ItineraryMasterPage() {
         </div>
       </div>
 
+      {pdfPreview && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPdfPreview(null); }}>
+        <div role="dialog" aria-modal="true" aria-labelledby="pdf-costing-preview-title" className="max-h-[90vh] w-full max-w-2xl overflow-auto rounded-xl bg-white p-5 shadow-2xl">
+          <div className="flex items-start justify-between gap-3"><div><h2 id="pdf-costing-preview-title" className="text-lg font-bold">Brochure Costing PDF Import Preview</h2><p className="mt-1 text-xs text-slate-500">{pdfPreview.fileName} · {pdfPreview.sourceQuery || "Query reference unavailable"} · Draft review only</p></div><Button variant="outline" size="sm" onClick={() => setPdfPreview(null)}>Close</Button></div>
+          <div className="mt-4 grid grid-cols-2 gap-2 text-xs"><div className="rounded border p-3"><strong>Programme</strong><p>{pdfPreview.data.title || "Not found"}</p></div><div className="rounded border p-3"><strong>Duration</strong><p>{pdfPreview.data.nights ?? "—"} Nights / {pdfPreview.data.daysCount ?? "—"} Days</p></div><div className="rounded border p-3"><strong>Route</strong><p>{pdfPreview.data.startCity || "—"} → {pdfPreview.data.endCity || "—"}</p></div><div className="rounded border p-3"><strong>Extracted fields</strong><p>{pdfPreview.data.days?.length || 0} days · {pdfPreview.data.inclusions?.length || 0} inclusions · {pdfPreview.data.exclusions?.length || 0} exclusions · {pdfPreview.data.notes?.length || 0} notes</p></div></div>
+          <div className="mt-3 max-h-40 overflow-y-auto rounded border p-3 text-xs"><h3 className="font-semibold">Day-wise preview</h3>{pdfPreview.data.days?.map((day) => <p key={day.day} className="mt-1"><strong>Day {day.day}</strong> · {day.route || "Route not available"} · {day.title}</p>)}</div>
+          <div className="mt-3 max-h-44 overflow-y-auto rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"><h3 className="font-bold">Review required — {pdfPreview.warnings.length} items</h3><ul className="mt-1 list-disc space-y-1 pl-4">{pdfPreview.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></div>
+          <p className="mt-3 text-xs text-slate-700">Only the fields visible in the PDF will be copied. A Draft PDF cannot link a verified Brochure Costing or authorize a selling price. Saving, approval and publication are separate actions.</p>
+          <div className="mt-4 flex justify-end gap-2"><Button variant="outline" onClick={() => setPdfPreview(null)}>Cancel</Button><Button onClick={applyPdfCostingPreview}>Auto-fill Editable Draft</Button></div>
+        </div>
+      </div>}
       {importPreview && <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-3" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setImportPreview(null); }}><div role="dialog" aria-modal="true" aria-labelledby="import-preview-title" className="max-h-[90vh] w-full max-w-3xl overflow-auto rounded-xl bg-white p-5 shadow-2xl">
         <div className="flex items-start justify-between"><div><h2 id="import-preview-title" className="text-lg font-bold">Workbook Import Preview</h2><p className="text-xs text-slate-500">{importPreview.fileName} · Review mappings before creating a new draft.</p></div><button onClick={() => setImportPreview(null)} aria-label="Close import preview"><X className="h-5 w-5" /></button></div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-lg border p-3 text-xs"><strong>Package information</strong><dl className="mt-2 space-y-1"><InfoLine label="Title" value={importPreview.data.title || "Not mapped"} /><InfoLine label="Code" value={importPreview.data.code || "Not mapped"} /><InfoLine label="Duration" value={`${importPreview.data.nights ?? "—"} Nights / ${importPreview.data.daysCount ?? "—"} Days`} /><InfoLine label="Day rows" value={String(importPreview.data.days?.length || 0)} /></dl></div><div className="rounded-lg border p-3 text-xs"><strong>Mapped content</strong><p className="mt-2">Highlights {importPreview.data.highlights?.length || 0} · Included {importPreview.data.inclusions?.length || 0} · Excluded {importPreview.data.exclusions?.length || 0} · Facts {importPreview.data.facts?.length || 0} · Notes {importPreview.data.notes?.length || 0}</p><p className="mt-2">Pricing {importPreview.sourcePricing.length} rows · Hotel supplements {importPreview.sourceHotelSupplements.length} rows (source-only)</p></div></div>
