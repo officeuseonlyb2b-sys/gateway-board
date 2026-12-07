@@ -35,7 +35,7 @@ import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures,
 import { useDrafts } from "@/lib/drafts-store";
 import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
 import { useAccessibleQueries } from "@/lib/crm/access";
-import { isCompletedItineraryCosting, itineraryFromCompletedCosting, matchingCompletedCostingBrochureVersion, matchingCompletedCostingProgramme } from "@/lib/itinerary-from-costing";
+import { isCompletedItineraryCosting, isPortalBrochureCostingLink, itineraryFromCompletedCosting, matchingCompletedCostingBrochureVersion, matchingCompletedCostingProgramme } from "@/lib/itinerary-from-costing";
 import { useDB } from "@/lib/mock-store";
 import { buildProgrammeRoutingRegistry, costedProgrammeChoices, type CostedProgrammeChoice } from "@/lib/brochure-routing-registry";
 import { programmeRoutingFingerprint, quoteMatchesProgrammeRouting } from "@/lib/programme-routing-identity";
@@ -265,6 +265,7 @@ function ItineraryMasterPage() {
     (registryVersionMatches ? selectedRegistryEntry?.brochureVersion : undefined);
   const selectedQuote = quotes.find((quote) => quote.id === record.costingQuoteId) ||
     (linkedPricingVersion ? quotes.find((quote) => quote.id === linkedPricingVersion.source_quote_id) : undefined);
+  const portalBrochureEligible = isPortalBrochureCostingLink(record, selectedQuote, linkedPricingVersion);
   const publishedPricingVersions = brochures.filter(
     (version) => version.status !== "Draft" && version.programme_id === record.programmeId &&
       (!record.routingFingerprint || !version.route_fingerprint || version.route_fingerprint === record.routingFingerprint),
@@ -369,6 +370,7 @@ function ItineraryMasterPage() {
     }
   };
   const pushToPortal = async () => {
+    if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
     if (validation.length) { toast.error("Resolve the publication validation issues first."); return; }
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) { toast.error("Link an exact saved Brochure pricing version before publishing."); return; }
     if (linkedPricingCoverage?.readiness !== "Ready") { toast.error("Published pricing coverage must be complete before publishing."); return; }
@@ -384,6 +386,7 @@ function ItineraryMasterPage() {
     finally { setPublishingPortal(false); }
   };
   const submitSnapshot = async () => {
+    if (!portalBrochureEligible) return toast.error("Only a completed Brochure Costing can be submitted for Portal pricing approval.");
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) return toast.error("Select an exact saved Brochure version first.");
     if (linkedPricingCoverage?.readiness !== "Ready") return toast.error("Complete the saved Brochure pricing coverage before submission.");
     setSubmittingSnapshot(true);
@@ -894,15 +897,15 @@ function ItineraryMasterPage() {
               <h3 className="text-xs font-bold">Portal pricing approval</h3>
               <p className="mt-1 text-[10px] text-slate-500">Brochure finalization and independent Portal approval are separate controls.</p>
               {record.portalSnapshot ? <dl className="mt-2 space-y-1 text-[10px]"><InfoLine label="Server snapshot" value={record.portalSnapshot.id} /><InfoLine label="Brochure version" value={`V${record.portalSnapshot.version}`} /><InfoLine label="Portal approval" value={record.portalSnapshot.status} /><InfoLine label="Submitted" value={record.portalSnapshot.submittedAt || "Server timestamp unavailable"} /></dl> : <p className="mt-2 text-[10px] text-amber-700">No server-confirmed snapshot has been submitted.</p>}
-              <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={submittingSnapshot || !linkedPricingVersion || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
+              <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={submittingSnapshot || !portalBrochureEligible || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
               {approvalQueue.length > 0 && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Portal Pricing Approval Queue</p>{approvalQueue.map((item) => <Button key={item.id} variant="outline" className="h-auto w-full justify-start whitespace-normal p-2 text-left text-[10px]" onClick={() => void openQueueSnapshot(item.id)}>{item.programme_id} · V{item.version} · {item.snapshot_hash.slice(0, 12)}</Button>)}</div>}
               {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p><pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
               {authLifecycle.employee?.role === "Super Admin" && record.portalSnapshot?.status === "Pending" && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Independent Super Admin review</p><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveSnapshot()}>Approve server snapshot</Button><p className="text-[10px] text-slate-500">The server rejects self-approval and revalidates the immutable price matrix.</p></div>}
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
             <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
-              <p className="text-center text-[10px] text-slate-500">Publishing is confirmed only after protected backend readback.</p>
+              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
+              <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
               {validation.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900"><strong>Publish validation</strong><ul className="mt-1 list-disc pl-4">{validation.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               <button type="button" onClick={() => setPortalPreview((value) => !value)} className="w-full text-[10px] text-primary underline">{portalPreview ? "Hide" : "Preview"} publishable package payload</button>
               {portalPreview && <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(buildPayload(record), null, 2)}</pre>}
