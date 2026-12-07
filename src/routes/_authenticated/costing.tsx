@@ -3608,7 +3608,7 @@ export function CustomizedRoutingEditor({
                           );
                           if (!destCity) return [] as Array<{ id: string; title: string }>;
                           return [...d.destination_tours]
-                            .filter((tour) => tour.city_id === destCity.id)
+                            .filter((tour) => tour.city_id === destCity.id && !tour.archived_at)
                             .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
                         };
                         const selectedMap = r.tours_selected_by_city || {};
