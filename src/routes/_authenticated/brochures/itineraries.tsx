@@ -770,7 +770,7 @@ function ItineraryMasterPage() {
             <div className="flex h-10 w-10 items-center justify-center rounded-xl border bg-white text-slate-800 shadow-sm"><MapIcon className="h-5 w-5" /></div>
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">Itinerary Builder</h1>
-              <p className="text-xs text-slate-500 sm:text-sm">Create, link, and manage reusable brochure itineraries from Excel or manual entry.</p>
+              <p className="text-xs text-slate-500 sm:text-sm">Upload Brochure Costing PDF to auto-fill itinerary details; add Overview and Banner manually.</p>
             </div>
           </div>
           <div className="flex gap-2">
@@ -877,34 +877,7 @@ function ItineraryMasterPage() {
                    </div>
                  )}
                </div>
-               <div className="md:col-span-6 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-slate-900">Upload Completed Costing</h3>
-                    <p className="mt-1 text-xs text-slate-600">Upload your CRM completed costing file. The Builder automatically fills saved routing, day plans, available descriptions, hotels and inclusions/exclusions. Overview and Banner stay manual.</p>
-                  </div>
-                  <input ref={completedCostingInput} type="file" className="hidden" accept=".json,.xlsx,.xls,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" onChange={(event) => {
-                    void uploadCompletedCosting(event.currentTarget.files?.[0]);
-                    event.currentTarget.value = "";
-                  }} />
-                  <Button type="button" className="h-9 shrink-0" onClick={() => completedCostingInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Upload Costing</Button>
-                </div>
-                <p className="mt-2 text-[11px] text-slate-600">Best: Completed Costing → <strong>For Itinerary Builder</strong> (.json). Standard CRM Cost Sheet Excel is accepted only when its exact saved costing is available in this browser. Missing narrative content is never invented. Upload alone never publishes to the Portal.</p>
-                {uploadedCosting && <p className="mt-2 rounded border border-emerald-200 bg-white px-2 py-1.5 text-xs text-emerald-900">Uploaded: {uploadedCosting.tour_title} · {uploadedCosting.display_number || uploadedCosting.quote_number} · {uploadedCosting.draft_snapshot?.query_type || "Costing"} {uploadedCosting.draft_snapshot?.query_type === "Brochure" ? "· Brochure (approval required to publish)" : "· Internal only"}</p>}
-              </div>
-              <div className="md:col-span-6 rounded-lg border border-sky-200 bg-sky-50/60 p-3">
-                <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-                  <div><h3 className="text-sm font-semibold text-slate-900">Link Completed Costing</h3><p className="text-xs text-slate-600">Choose a finalized B2B, B2C or Brochure costing. Import saved route, day plans, available descriptions, accommodation/service details, inclusions and exclusions. Overview and Banner stay manual.</p></div>
-                  <Badge variant="secondary">{completedCostings.length} completed</Badge>
-                </div>
-                <Input className="mb-2 h-8 bg-white text-xs" aria-label="Search completed costings" value={costingSearch} onChange={(event) => setCostingSearch(event.target.value)} placeholder="Search costing name, code, quote number or city…" />
-                <select aria-label="Link completed costing" className="h-9 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.costingQuoteId && completedCostings.some((quote) => quote.id === record.costingQuoteId) ? record.costingQuoteId : ""} onChange={(event) => { if (event.target.value) selectCompletedCosting(event.target.value); }}>
-                  <option value="">Select a completed costing to auto-fill itinerary…</option>
-                  {completedCostings.filter((quote) => !costingSearch.trim() || [quote.tour_title, quote.brochure_source?.programme_name, quote.brochure_source?.programme_code, quote.draft_snapshot?.program_code, quote.quote_number, quote.display_number, ...quote.cities].join(" ").toLocaleLowerCase().includes(costingSearch.trim().toLocaleLowerCase())).map((quote) => <option key={quote.id} value={quote.id}>{quote.draft_snapshot?.query_type || "Costing"} · {quote.tour_title || quote.brochure_source?.programme_name || "Unnamed package"} · {quote.display_number || quote.quote_number} · {quote.total_nights}N/{quote.total_nights + 1}D</option>)}
-                </select>
-                {record.costingQuoteId && <p className="mt-2 text-xs text-slate-700">Linked source: <strong>{completedCostings.find((quote) => quote.id === record.costingQuoteId)?.display_number || completedCostings.find((quote) => quote.id === record.costingQuoteId)?.quote_number || record.costingQuoteId}</strong>. Saved costing figures remain immutable; editing itinerary content does not recalculate prices.</p>}
-                {completedCostings.length === 0 && <p className="mt-2 text-xs text-amber-800">No completed saved costing snapshots are available in this session yet.</p>}
-              </div>
+               <div className="md:col-span-6 text-xs font-semibold text-slate-600">Review the PDF-filled itinerary below. Before Portal publishing, verify the canonical Programme and a separately finalized Brochure Costing version.</div>
               <Field className="md:col-span-3" label="Linked Programme"><Input className={inputClass} value={programmeSearch || (selectedProgramme ? `${selectedProgramme.code} · ${selectedProgramme.name}` : "")} onChange={(event) => setProgrammeSearch(event.target.value)} placeholder="Search saved routing name, code, city or route" /><select aria-label="Select canonical Programme" className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.programmeId || ""} onChange={(event) => { const programme = programmes.find((item) => item.id === event.target.value); if (programme) selectProgramme(programme); }}><option value="">{programmeOptions.length ? "Select a saved routing…" : "No saved routings yet"}</option>{programmeOptions.map((programme) => { const entry = programmeRegistry.find((item) => item.programme.id === programme.id); const version = entry?.brochureVersion; return <option key={programme.id} value={programme.id}>{programme.code} · {programme.name} · {programme.duration_label} · {version ? `Costing V${version.version} · ${version.status}` : entry?.status || "No saved costing"}</option>; })}</select><span className="mt-1 block text-[10px] text-slate-500">Only routings explicitly saved to Itinerary Master are selectable. Pricing is optional for an editable itinerary draft.</span>{record.programmeId && !record.brochureVersionId && <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-900">Programme linked · No matching saved Brochure Costing version. This itinerary draft remains editable and saveable.</span>}</Field>
               <Field className="md:col-span-3" label={`Duration · Nights ${record.fieldSources?.nights === "Programme" ? "Programme" : "Manual"} / Days ${record.fieldSources?.daysCount === "Programme" ? "Programme" : "Manual"}`}><div className="grid grid-cols-2 gap-2"><Input type="number" min="0" className={inputClass} aria-label="Duration nights" value={record.nights ?? ""} onChange={(event) => update("nights", event.target.value === "" ? null : Number(event.target.value))} placeholder="Nights" /><Input type="number" min="1" className={inputClass} aria-label="Duration days" value={record.daysCount ?? ""} onChange={(event) => update("daysCount", event.target.value === "" ? null : Number(event.target.value))} placeholder="Days" /></div><span className="mt-1 block text-[10px] text-slate-500">{record.programmeId ? "Auto-filled; editable when Programme data needs correction" : "Can be entered manually when not in Programme Master"}</span></Field>
 
