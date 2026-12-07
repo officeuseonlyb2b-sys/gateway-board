@@ -159,17 +159,17 @@ try {
   const chunkSize = 16000;
   const chunks = Array.from({ length: Math.ceil(embeddedData.length / chunkSize) },
     (_, index) => embeddedData.slice(index * chunkSize, (index + 1) * chunkSize));
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+  const embeddedCostingWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(embeddedCostingWorkbook, XLSX.utils.aoa_to_sheet([
     ["Quote No: QT-TEST-1"], ["Tour: Wilderness Getaway from Bhopal"],
     ["Duration: 4 Nights / 5 Days"],
   ]), "Cost Sheet");
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+  XLSX.utils.book_append_sheet(embeddedCostingWorkbook, XLSX.utils.aoa_to_sheet([
     ["CRM Completed Costing", costingUpload.ITINERARY_COSTING_UPLOAD_KIND],
     ["Schema Version", 1], ["Quote ID", completedCosting.id], ["Chunk", "JSON Data"],
     ...chunks.map((chunk, index) => [index + 1, chunk]),
   ]), "Itinerary Builder Data");
-  const workbookBytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const embeddedCostingWorkbookBytes = XLSX.write(embeddedCostingWorkbook, { type: "array", bookType: "xlsx" });
   const importedExcel = costingUpload.parseCompletedCostingUpload(workbookBytes, "Quote.xlsx", []);
   assert.equal(importedExcel.quote.id, completedCosting.id, "CRM Excel embedded source imports without browser cache.");
   assert.equal(importedExcel.source, "Embedded CRM costing Excel");
