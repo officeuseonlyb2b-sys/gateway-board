@@ -2,6 +2,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import { brokeredPreviewStorage } from "./previewAuthStorage";
+import { isLocalCrmReadOnly, localReadOnlyAllows } from "@/lib/local-crm-readonly";
 
 function isNewSupabaseApiKey(value: string): boolean {
   return value.startsWith("sb_publishable_") || value.startsWith("sb_secret_");
@@ -85,6 +86,9 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
     const parsedUrl = new URL(url);
     const method = (init?.method || (input instanceof Request ? input.method : "GET")).toUpperCase();
     const endpoint = `${method} ${parsedUrl.pathname}`;
+    if (isLocalCrmReadOnly() && !localReadOnlyAllows(method, parsedUrl.pathname)) {
+      throw new Error("LOCAL READ-ONLY PREVIEW: Data-changing request blocked before reaching CRM server.");
+    }
     requestCounts.set(endpoint, (requestCounts.get(endpoint) ?? 0) + 1);
     const captureDiagnostic =
       parsedUrl.pathname === "/rest/v1/crm_employees" &&
