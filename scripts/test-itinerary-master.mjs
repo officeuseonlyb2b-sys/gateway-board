@@ -170,7 +170,7 @@ try {
     ...chunks.map((chunk, index) => [index + 1, chunk]),
   ]), "Itinerary Builder Data");
   const embeddedCostingWorkbookBytes = XLSX.write(embeddedCostingWorkbook, { type: "array", bookType: "xlsx" });
-  const importedExcel = costingUpload.parseCompletedCostingUpload(workbookBytes, "Quote.xlsx", []);
+  const importedExcel = costingUpload.parseCompletedCostingUpload(embeddedCostingWorkbookBytes, "Quote.xlsx", []);
   assert.equal(importedExcel.quote.id, completedCosting.id, "CRM Excel embedded source imports without browser cache.");
   assert.equal(importedExcel.source, "Embedded CRM costing Excel");
 
