@@ -94,6 +94,7 @@ try {
   assert.deepEqual(activeDestinationRoutingCities([{ id: "old", name: "hii" }], []), [],
     "An unavailable active Destination Master must not silently show the legacy city list.");
   const costingLink = await vite.ssrLoadModule("/src/lib/itinerary-from-costing.ts");
+  const costingUpload = await vite.ssrLoadModule("/src/lib/itinerary-costing-upload.ts");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
   const importer = await vite.ssrLoadModule("/src/lib/itinerary-import.ts");
   const { emptyDraft } = await vite.ssrLoadModule("/src/lib/wizard/types.ts");
@@ -144,6 +145,47 @@ try {
       })),
     },
   };
+  const fullExport = {
+    kind: costingUpload.ITINERARY_COSTING_UPLOAD_KIND,
+    schemaVersion: 1,
+    quote: completedCosting,
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(fullExport));
+  const importedJson = costingUpload.parseCompletedCostingUpload(jsonBytes.buffer, "CRM_Completed_Costing.json", []);
+  assert.equal(importedJson.quote.id, completedCosting.id, "Full costing export uploads without saved browser cache.");
+  assert.equal(importedJson.source, "Full costing JSON");
+
+  const embeddedData = JSON.stringify(fullExport);
+  const chunkSize = 16000;
+  const chunks = Array.from({ length: Math.ceil(embeddedData.length / chunkSize) },
+    (_, index) => embeddedData.slice(index * chunkSize, (index + 1) * chunkSize));
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ["Quote No: QT-TEST-1"], ["Tour: Wilderness Getaway from Bhopal"],
+    ["Duration: 4 Nights / 5 Days"],
+  ]), "Cost Sheet");
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ["CRM Completed Costing", costingUpload.ITINERARY_COSTING_UPLOAD_KIND],
+    ["Schema Version", 1], ["Quote ID", completedCosting.id], ["Chunk", "JSON Data"],
+    ...chunks.map((chunk, index) => [index + 1, chunk]),
+  ]), "Itinerary Builder Data");
+  const workbookBytes = XLSX.write(workbook, { type: "array", bookType: "xlsx" });
+  const importedExcel = costingUpload.parseCompletedCostingUpload(workbookBytes, "Quote.xlsx", []);
+  assert.equal(importedExcel.quote.id, completedCosting.id, "CRM Excel embedded source imports without browser cache.");
+  assert.equal(importedExcel.source, "Embedded CRM costing Excel");
+
+  const oldWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(oldWorkbook, XLSX.utils.aoa_to_sheet([
+    ["Quote No: QT-TEST-1"], ["Tour: Wilderness Getaway from Bhopal"],
+    ["Duration: 4 Nights / 5 Days"],
+  ]), "Cost Sheet");
+  const oldExcelBytes = XLSX.write(oldWorkbook, { type: "array", bookType: "xlsx" });
+  assert.equal(costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", [completedCosting]).quote.id,
+    completedCosting.id, "Old CRM Excel resolves only to exact stored costing.");
+  assert.throws(() => costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", []),
+    /matching completed costing is not available/i, "Old Excel cannot invent missing narrative if source snapshot absent.");
+  assert.throws(() => costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", [completedCosting, { ...completedCosting, id: "duplicate" }]),
+    /More than one completed costing/i, "Ambiguous saved quotes cannot be silently linked.");
   const preparedCosting = costingLink.itineraryFromCompletedCosting(
     { ...store.newItinerary(), overview: "Written by editor", banner: { assetKey: "banner-key", name: "banner.webp", type: "image/webp", size: 3 } },
     completedCosting,
