@@ -31,6 +31,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth, useAuthLifecycle } from "@/lib/auth-mock";
 import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itinerary-import";
+import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
+import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
 import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
@@ -121,6 +123,7 @@ function ItineraryMasterPage() {
   const [sort, setSort] = useState("updated");
   const [programmeSearch, setProgrammeSearch] = useState("");
   const [costingSearch, setCostingSearch] = useState("");
+  const [uploadedCosting, setUploadedCosting] = useState<SavedQuote | null>(null);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -143,6 +146,7 @@ function ItineraryMasterPage() {
   const [priceDate, setPriceDate] = useState("");
   const bannerInput = useRef<HTMLInputElement>(null);
   const workbookInput = useRef<HTMLInputElement>(null);
+  const completedCostingInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
@@ -325,6 +329,7 @@ function ItineraryMasterPage() {
     setHasSelection(false);
     setProgrammeSearch("");
     setCostingSearch("");
+    setUploadedCosting(null);
     setTab("plan");
     setPortalPreview(false);
   };
@@ -333,6 +338,7 @@ function ItineraryMasterPage() {
     setHasSelection(true);
     setProgrammeSearch("");
     setCostingSearch("");
+    setUploadedCosting(null);
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -424,6 +430,40 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  const uploadCompletedCosting = async (file?: File) => {
+    if (!file) return;
+    if (record.status === "Published") {
+      toast.error("Published itineraries cannot be replaced. Start a new itinerary first.");
+      return;
+    }
+    try {
+      const imported = parseCompletedCostingUpload(await file.arrayBuffer(), file.name, completedCostings);
+      const quote = imported.quote;
+      if (record.routingSnapshot && record.routingSnapshot.programmeId !== quote.brochure_source?.programme_id &&
+          record.routingSnapshot.programmeId !== quote.draft_snapshot?.program_id) {
+        toast.error("The current itinerary belongs to another saved routing. Start a new itinerary before importing this costing.");
+        return;
+      }
+      if ((record.costingQuoteId && record.costingQuoteId !== quote.id) ||
+          (!record.costingQuoteId && Boolean(record.days.length || record.overview || record.banner))) {
+        if (!window.confirm("Upload completed costing and auto-fill this itinerary? Existing manually authored overview and banner will be preserved. Day descriptions and sourced inclusions/exclusions may change.")) return;
+      }
+      const programme = matchingCompletedCostingProgramme(quote, programmes, db.cities);
+      const brochureVersion = matchingCompletedCostingBrochureVersion(quote, programme, brochures);
+      const populated = itineraryFromCompletedCosting(record, quote, db.cities, programme, brochureVersion);
+      // Uploaded JSON can populate the local editor, but it cannot masquerade
+      // as a server-authorised, immutable pricing snapshot for publication.
+      setUploadedCosting(quote);
+      setRecord(populated);
+      setProgrammeSearch(programme ? `${programme.code} · ${programme.name}` : "");
+      setCostingSearch("");
+      setTab("plan");
+      toast.success("Completed costing uploaded and itinerary auto-filled from " + imported.source + ". Review the day plan, then add Overview and Banner.", { duration: 8500 });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not upload this completed costing.");
+    }
+  };
+
   const handleWorkbook = async (file?: File) => {
     if (!file) return;
     try {
@@ -531,6 +571,7 @@ function ItineraryMasterPage() {
       setRecord(linked);
       setProgrammeSearch(programme ? `${programme.code} · ${programme.name}` : "");
       setCostingSearch("");
+      setUploadedCosting(selected);
       setTab("plan");
       const needsProgramme = !programme ? " A matching saved routing is unavailable; review the Programme link before portal publication." : "";
       toast.success("Completed costing linked. Itinerary details populated; Overview and Banner remain editable." + needsProgramme, { duration: 9000 });
@@ -763,6 +804,21 @@ function ItineraryMasterPage() {
               <Field className="md:col-span-3" label={`Itinerary Title *${record.fieldSources?.title === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.title} onChange={(event) => update("title", event.target.value)} placeholder="Enter itinerary title" /></Field>
               <Field className="md:col-span-3" label={`Code *${record.fieldSources?.code === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.code} onChange={(event) => update("code", event.target.value)} placeholder="e.g. EXBHP03" /></Field>
 
+              <div className="md:col-span-6 rounded-lg border border-emerald-200 bg-emerald-50/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-slate-900">Upload Completed Costing</h3>
+                    <p className="mt-1 text-xs text-slate-600">Upload your CRM completed costing file. The Builder automatically fills saved routing, day plans, available descriptions, hotels and inclusions/exclusions. Overview and Banner stay manual.</p>
+                  </div>
+                  <input ref={completedCostingInput} type="file" className="hidden" accept=".json,.xlsx,.xls,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" onChange={(event) => {
+                    void uploadCompletedCosting(event.currentTarget.files?.[0]);
+                    event.currentTarget.value = "";
+                  }} />
+                  <Button type="button" className="h-9 shrink-0" onClick={() => completedCostingInput.current?.click()}><Upload className="mr-2 h-4 w-4" />Upload Costing</Button>
+                </div>
+                <p className="mt-2 text-[11px] text-slate-600">Best: Completed Costing → <strong>For Itinerary Builder</strong> (.json). Standard CRM Cost Sheet Excel is accepted only when its exact saved costing is available in this browser. Missing narrative content is never invented. Upload alone never publishes to the Portal.</p>
+                {uploadedCosting && <p className="mt-2 rounded border border-emerald-200 bg-white px-2 py-1.5 text-xs text-emerald-900">Uploaded: {uploadedCosting.tour_title} · {uploadedCosting.display_number || uploadedCosting.quote_number} · {uploadedCosting.draft_snapshot?.query_type || "Costing"} {uploadedCosting.draft_snapshot?.query_type === "Brochure" ? "· Brochure (approval required to publish)" : "· Internal only"}</p>}
+              </div>
               <div className="md:col-span-6 rounded-lg border border-sky-200 bg-sky-50/60 p-3">
                 <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                   <div><h3 className="text-sm font-semibold text-slate-900">Link Completed Costing</h3><p className="text-xs text-slate-600">Choose a finalized B2B, B2C or Brochure costing. Import saved route, day plans, available descriptions, accommodation/service details, inclusions and exclusions. Overview and Banner stay manual.</p></div>
