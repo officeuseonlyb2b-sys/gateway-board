@@ -87,22 +87,27 @@ export function parseBrochureCostingPdfFragments(
 
   const stayPage = fragments.filter((item) => item.page === 2);
   const overnightCities = new Map<number, string>();
-  const nightLabels = stayPage.filter((item) => item.x < 75 && /^Day\s+\d+$/i.test(clean(item.text)) && item.y > 340 && item.y < 470);
+  // PDF.js can split visual cell text "Day 1" into separate "Day" and "1" items.
+  const nightLabels = quotePdfLines(stayPage.filter((item) => item.x < 75 && item.y > 340 && item.y < 475))
+    .filter((line) => /^Day\s+\d+$/i.test(line.text));
   for (const label of nightLabels) {
     const number = Number(label.text.match(/\d+/)?.[0]);
     const city = textNear(stayPage, 272, 412, label.y + 1, label.y + 18);
     if (number && city && !/ROUTING CITY/i.test(city)) overnightCities.set(number, city);
   }
-  const missingHotels = stayPage.filter((item) => /Not selected/i.test(item.text) && item.x > 405 && item.y > 340 && item.y < 465).length;
+  const missingHotels = quotePdfLines(stayPage.filter((item) => item.x > 405 && item.x < 515 && item.y > 340 && item.y < 475))
+    .filter((line) => /Not selected/i.test(line.text)).length;
 
   const mealPage = fragments.filter((item) => item.page === 4);
-  const dayAnchors = mealPage.filter((item) => item.x < 90 && /^Day\s+\d+$/i.test(clean(item.text)) && item.y < 260)
+  const dayAnchors = quotePdfLines(mealPage.filter((item) => item.x < 90 && item.y < 265))
+    .filter((line) => /^Day\s+\d+$/i.test(line.text))
     .sort((a, b) => a.y - b.y);
   if (!dayAnchors.length)
     throw new Error("The PDF has no readable Day-wise meals/route table. Upload a text-selectable CRM PDF, not a screenshot or scanned document.");
 
   const tourPage = fragments.filter((item) => item.page === 1);
-  const tourDates = tourPage.filter((item) => item.x >= 49 && item.x < 105 && /^20\d\d-\d\d-\d\d$/.test(clean(item.text)) && item.y > 315 && item.y < 485)
+  const tourDates = quotePdfLines(tourPage.filter((item) => item.x >= 49 && item.x < 105 && item.y > 315 && item.y < 490))
+    .filter((line) => /^20\d\d-\d\d-\d\d$/.test(line.text))
     .sort((a, b) => a.y - b.y);
   const tourNames = (day: number) => {
     const start = tourDates[day - 1]?.y;
