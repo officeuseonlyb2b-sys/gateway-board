@@ -93,6 +93,7 @@ try {
     "Retired destinations cannot return to routing selectors through stale cloud city caches.");
   assert.deepEqual(activeDestinationRoutingCities([{ id: "old", name: "hii" }], []), [],
     "An unavailable active Destination Master must not silently show the legacy city list.");
+  const costingLink = await vite.ssrLoadModule("/src/lib/itinerary-from-costing.ts");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
   const importer = await vite.ssrLoadModule("/src/lib/itinerary-import.ts");
   const { emptyDraft } = await vite.ssrLoadModule("/src/lib/wizard/types.ts");
@@ -123,6 +124,51 @@ try {
   assert.equal(hydrated.days[2].overnightCity, "Madai");
   assert.deepEqual(hydrated.inclusions, ["Road transfers"], "Available Programme inclusions are prefilled as a default.");
   assert.deepEqual(hydrated.exclusions, ["Airfare"], "Available Programme exclusions are prefilled as a default.");
+  const completedCosting = {
+    id: "saved-costing-1", status: "Generated", costing_complete: true,
+    version: 1, quote_number: "QT-TEST-1", saved_at: "2026-12-07T00:00:00Z",
+    tour_title: "Wilderness Getaway from Bhopal", total_nights: 4,
+    itinerary: [{ day_number: 1, hotel_name: "Test Lodge", hotel_category: "Deluxe", meal_plan: "CP" }],
+    inclusions: { accommodation_nights: 4, breakfast_count: 4, lunch_count: 0, dinner_count: 0, travels_included: false, guide_included: false },
+    addons: { travels: [], guide: [], entrances: [], activities: [], miscellaneous: [] },
+    draft_snapshot: {
+      query_type: "B2B", program_id: "CANONICAL-EXBHP03", program_code: "EXBHP03",
+      program_name: "Wilderness Getaway from Bhopal", nights: 4,
+      tour_start_city: "Bhopal", tour_end_city: "Bhopal",
+      inclusions: ["Park visit"], exclusions: ["Personal expenses"],
+      hotel_options: [{ key: "A", inclusions: ["Breakfast"], exclusions: [] }], recommended_option: "A",
+      routing: Array.from({ length: 5 }, (_, index) => ({
+        day: index + 1, city_id: index < 4 ? "bhopal-id" : "",
+        from_city: "Bhopal", to_city: ["Bhimbetka", "Sanchi", "Madai", "Pachmarhi", "Bhopal"][index],
+        program: "Day " + (index + 1) + " description", overnight: index < 4,
+      })),
+    },
+  };
+  const preparedCosting = costingLink.itineraryFromCompletedCosting(
+    { ...store.newItinerary(), overview: "Written by editor", banner: { assetKey: "banner-key", name: "banner.webp", type: "image/webp", size: 3 } },
+    completedCosting,
+    [{ id: "bhopal-id", name: "Bhopal" }],
+  );
+  assert.equal(costingLink.isCompletedItineraryCosting(completedCosting), true);
+  assert.equal(preparedCosting.costingQuoteId, "saved-costing-1");
+  assert.equal(preparedCosting.days.length, 5);
+  assert.equal(preparedCosting.days[0].description, "Day 1 description");
+  assert.match(preparedCosting.days[0].hotelNotes, /Test Lodge/);
+  assert.ok(preparedCosting.inclusions.includes("Park visit"));
+  assert.ok(preparedCosting.exclusions.includes("Personal expenses"));
+  assert.equal(preparedCosting.overview, "Written by editor");
+  assert.equal(preparedCosting.banner.assetKey, "banner-key");
+  assert.equal(preparedCosting.brochureVersionId, undefined, "B2B costings do not impersonate brochure pricing versions.");
+  assert.equal(preparedCosting.programmeId, "", "Unmatched route must not inherit an unverified canonical Programme.");
+  assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, costing_complete: false }), false);
+  assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, status: "Void" }), false);
+  const relinked = costingLink.itineraryFromCompletedCosting(
+    { ...preparedCosting, overview: "Keep this overview", fieldSources: { ...preparedCosting.fieldSources, inclusions: "Manual" }, inclusions: ["Custom inclusion"] },
+    completedCosting,
+    [{ id: "bhopal-id", name: "Bhopal" }],
+  );
+  assert.deepEqual(relinked.inclusions, ["Custom inclusion"], "Manual edits are not overwritten when relinking a costing.");
+  assert.equal(relinked.overview, "Keep this overview");
   const manualContent = { ...hydrated, overview: "Keep this Overview", inclusions: ["Custom manual inclusion"], fieldSources: { ...hydrated.fieldSources, inclusions: "Manual" } };
   const anotherProgramme = { ...programme, id: "CANONICAL-SECOND", code: "SECOND", inclusions: ["New programme inclusion"] };
   const changedProgramme = store.hydrateItineraryFromProgramme(manualContent, anotherProgramme);
