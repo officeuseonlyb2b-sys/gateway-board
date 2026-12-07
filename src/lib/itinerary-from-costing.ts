@@ -26,6 +26,27 @@ export function isCompletedItineraryCosting(quote: SavedQuote): boolean {
     quote.draft_snapshot.routing.some((day) => day.day > 0 && !day.is_day_zero);
 }
 
+/** Portal publication is exclusively for an exact, completed Brochure costing. */
+export function isPortalBrochureCostingLink(
+  record: ItineraryRecord,
+  quote: SavedQuote | undefined,
+  version: BrochureVersion | undefined,
+): boolean {
+  return Boolean(
+    quote && version &&
+    isCompletedItineraryCosting(quote) &&
+    quote.draft_snapshot?.query_type === "Brochure" &&
+    quote.brochure_source?.programme_id &&
+    quote.brochure_source.programme_id === record.programmeId &&
+    record.costingQuoteId === quote.id &&
+    version.source_quote_id === quote.id &&
+    version.programme_id === record.programmeId &&
+    record.brochureVersionId === version.id &&
+    record.routingFingerprint &&
+    version.route_fingerprint === record.routingFingerprint,
+  );
+}
+
 /**
  * Canonical Programme IDs are only trusted when this immutable costing has the
  * exact saved routing. A quotation with a changed / deleted Programme may still
