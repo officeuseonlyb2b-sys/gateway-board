@@ -503,6 +503,30 @@ try {
   assert.equal(manualSaved.itinerary.routingSnapshot.sourceType, "manual", "Manual routing is explicitly identified without pretending to be a quote.");
   assert.equal(store.explicitlySavedRoutingItineraries([manualSaved.itinerary]).length, 1, "Manual routing is visible in the routing master only after explicit save.");
   assert.equal(manualSaved.itinerary.brochureVersionId, undefined, "Manual routing does not fabricate brochure pricing coverage.");
+  const cloudRevision = routingSave.prepareManualRoutingCloudRevision(
+    { ...manualRoutingDraft, routing: manualRoutingDraft.routing.map((day) =>
+      day.day === 2 ? { ...day, program: "Cloud-edit route day two" } : day) },
+    routeCities, "Cloud Editor",
+    { ...manualSaved.itinerary, cloudActive: true },
+  );
+  assert.equal(cloudRevision.id, manualSaved.itinerary.id, "Cloud edits preserve the existing Itinerary ID.");
+  assert.equal(cloudRevision.programmeId, manualSaved.itinerary.programmeId, "Cloud edits preserve canonical Programme ID.");
+  assert.equal(cloudRevision.programmeCode, manualSaved.itinerary.programmeCode, "Cloud edits preserve Programme Code.");
+  assert.notEqual(cloudRevision.routingFingerprint, manualSaved.itinerary.routingFingerprint, "Cloud editing recalculates the fingerprint.");
+  assert.throws(() => routingSave.prepareManualRoutingCloudRevision(
+    { ...manualRoutingDraft, program_code: "DIFFERENT", new_program_code: "DIFFERENT" },
+    routeCities, "Cloud Editor", { ...manualSaved.itinerary, cloudActive: true },
+  ), /Programme Code cannot be changed/i, "Existing Programme Codes cannot be hijacked by edits.");
+  assert.throws(() => routingSave.prepareManualRoutingCloudRevision(
+    manualRoutingDraft, routeCities, "Cloud Editor", { ...manualSaved.itinerary, cloudActive: false },
+  ), /Inactive or deleted/i, "Inactive cloud routing edits fail closed.");
+  const cloudRegistryText = await fs.readFile("supabase/functions/crm-routing-registry/index.ts", "utf8");
+  assert.match(cloudRegistryText, /body.action === "delete"/, "Server supports guarded recoverable Delete action.");
+  assert.match(cloudRegistryText, /deleted_at/, "Server retains a soft-delete tombstone.");
+  assert.match(cloudRegistryText, /body.action === "restore"/, "Server supports guarded restoration.");
+  const masterPageText = await fs.readFile("src/routes/_authenticated/brochures/itinerary-master.tsx", "utf8");
+  assert.match(masterPageText, /prepareManualRoutingCloudRevision/, "Manual Routing editor supports cloud-first edits.");
+  assert.match(masterPageText, /deleteCloudRouting/, "Itinerary Master offers guarded Delete.");
   const manualEdit = await routingSave.saveManualRoutingToItineraryMaster({ ...manualRoutingDraft, routing: manualRoutingDraft.routing.map((row) => row.day === 2 ? { ...row, program: "Edited manual day two" } : row) }, routeCities, "Manual Test User", manualSaved.itinerary.id);
   assert.equal(manualEdit.itinerary.id, manualSaved.itinerary.id, "Editing a manual routing retains its explicit itinerary record.");
   assert.notEqual(manualEdit.itinerary.routingFingerprint, manualSaved.itinerary.routingFingerprint, "Editing routing content regenerates the canonical fingerprint.");
