@@ -95,6 +95,7 @@ try {
     "An unavailable active Destination Master must not silently show the legacy city list.");
   const costingLink = await vite.ssrLoadModule("/src/lib/itinerary-from-costing.ts");
   const costingUpload = await vite.ssrLoadModule("/src/lib/itinerary-costing-upload.ts");
+  const costingPdf = await vite.ssrLoadModule("/src/lib/itinerary-costing-pdf.ts");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
   const importer = await vite.ssrLoadModule("/src/lib/itinerary-import.ts");
   const { emptyDraft } = await vite.ssrLoadModule("/src/lib/wizard/types.ts");
@@ -225,6 +226,50 @@ try {
   );
   assert.deepEqual(relinked.inclusions, ["Custom inclusion"], "Manual edits are not overwritten when relinking a costing.");
   assert.equal(relinked.overview, "Keep this overview");
+  const pdfFragments = [
+    { page: 1, x: 29, y: 45, text: "Final Quotation Review" },
+    { page: 1, x: 33, y: 108, text: "1. Trip Information" },
+    { page: 1, x: 163, y: 145, text: "QRY-TEST-PDF" },
+    { page: 1, x: 295, y: 145, text: "Indore" },
+    { page: 1, x: 560, y: 145, text: "4 Nights / 5 Days" },
+    { page: 1, x: 692, y: 145, text: "1–40 Pax · FIT" },
+    { page: 1, x: 31, y: 164, text: "Routing: Ujjain → Omkareshwar → Mandu → Indore · Tour type: FIT" },
+    { page: 1, x: 796, y: 45, text: "Draft" },
+    { page: 1, x: 60, y: 289, text: "Brochure Rates" },
+    ...["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"].map((date, i) =>
+      ({ page: 1, x: 55, y: 330 + i * 35, text: date })),
+    { page: 2, x: 35, y: 354, text: "Day 1" },
+    { page: 2, x: 275, y: 358, text: "Ujjain" },
+    { page: 2, x: 425, y: 358, text: "Not selected" },
+    ...["Indore → Ujjain", "Ujjain → Omkareshwar", "Omkareshwar → Mandu", "Mandu → Indore", "Indore"].flatMap((route, i) => [
+      { page: 4, x: 33, y: 72 + i * 35, text: "Day " + (i + 1) },
+      { page: 4, x: 33, y: 93 + i * 35, text: route },
+      { page: 4, x: 158, y: 82 + i * 35, text: i < 4 ? "CP" : "No Overnight Plan" },
+    ]),
+    { page: 4, x: 67, y: 427, text: "Inclusions" },
+    { page: 4, x: 64, y: 478, text: "Accommodation for a total of 4 nights" },
+    { page: 4, x: 455, y: 478, text: "Accommodation other than inclusions is excluded" },
+    { page: 4, x: 455, y: 517, text: "Airfare and personal expenses" },
+    { page: 5, x: 64, y: 25, text: "All included meals on fixed-menu basis." },
+    { page: 5, x: 455, y: 25, text: "Airfare and train fare." },
+    { page: 5, x: 64, y: 334, text: "Option A – Half Board Supplement" },
+    { page: 6, x: 64, y: 213, text: "Currency & Pricing: All rates are quoted in INR." },
+    { page: 7, x: 74, y: 98, text: "Brochure published travel validity missing or invalid." },
+  ];
+  const pdfDraft = costingPdf.parseBrochureCostingPdfFragments(pdfFragments, "CRM-quotation.pdf");
+  assert.equal(pdfDraft.data.days.length, 5, "PDF review auto-populates five day rows.");
+  assert.equal(pdfDraft.data.nights, 4);
+  assert.equal(pdfDraft.data.title, "Indore");
+  assert.equal(pdfDraft.data.days[0].route, "Indore → Ujjain");
+  assert.ok(pdfDraft.data.inclusions.some((text) => text.includes("Accommodation for a total of 4 nights")));
+  assert.ok(pdfDraft.data.exclusions.some((text) => text.includes("Airfare")));
+  assert.ok(pdfDraft.data.notes.some((text) => text.includes("Half Board Supplement")));
+  assert.equal(pdfDraft.data.brochureVersionId, undefined, "PDF never supplies a pricing snapshot.");
+  assert.equal(pdfDraft.data.programmeId, undefined, "PDF never impersonates a verified Programme ID.");
+  assert.equal(pdfDraft.data.code, "", "Code missing from PDF must be manually entered.");
+  assert.ok(pdfDraft.warnings.some((text) => text.includes("Draft")));
+  assert.ok(pdfDraft.warnings.some((text) => text.includes("validity")));
+  assert.throws(() => costingPdf.parseBrochureCostingPdfFragments([{page: 1, x: 1, y: 1, text: "Generic random PDF"}], "misc.pdf"), /not a recognized CRM costing/i);
   const manualContent = { ...hydrated, overview: "Keep this Overview", inclusions: ["Custom manual inclusion"], fieldSources: { ...hydrated.fieldSources, inclusions: "Manual" } };
   const anotherProgramme = { ...programme, id: "CANONICAL-SECOND", code: "SECOND", inclusions: ["New programme inclusion"] };
   const changedProgramme = store.hydrateItineraryFromProgramme(manualContent, anotherProgramme);
