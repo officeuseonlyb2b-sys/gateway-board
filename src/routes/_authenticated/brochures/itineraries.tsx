@@ -466,7 +466,7 @@ function ItineraryMasterPage() {
       return;
     }
     setShowPortalReadiness(true);
-    toast.error(\`Portal Push needs \${publishReadiness.blockedCount} pending step(s). See the checklist below.\`);
+    toast.error(`Portal Push needs ${publishReadiness.blockedCount} pending step(s). See the checklist below.`);
   };
   const pushToPortal = async () => {
     if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
