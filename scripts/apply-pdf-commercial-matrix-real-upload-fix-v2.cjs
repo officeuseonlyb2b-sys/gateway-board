@@ -72,9 +72,10 @@ try{
    const earlyGuard='if (isCompactMatrixBrochurePdf(fragments)) return parseCompactMatrixBrochurePdf(fragments, fileName);';
    const leading=local.slice(bodyStart).match(/^\s*/)?.[0]??"";
    const immediatelyFollowing=local.slice(bodyStart+leading.length);
+   const leadingGuard=/^(?:(?:\/\/[^\n]*\n)\s*)*if\s*\(\s*isCompactMatrixBrochurePdf\(fragments\)\s*\)\s*return\s+parseCompactMatrixBrochurePdf\(fragments,\s*fileName\)\s*;/;
    const newGuard='\n  // Run 3-page Standard Hotel Mode detection before any legacy format checks.\n  '+earlyGuard+'\n';
    let next=local;
-   if(!immediatelyFollowing.startsWith(earlyGuard)){
+   if(!leadingGuard.test(immediatelyFollowing)){
      next=local.slice(0,bodyStart)+newGuard+local.slice(bodyStart);
    }
    if(next!==local){
