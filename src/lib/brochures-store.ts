@@ -162,16 +162,8 @@ export function savedBrochureCostingEligibility(
     source.pax_max < source.pax_min
   )
     reasons.push("Invalid Pax range");
-  const rows = quote.rate_sheet_rows || [];
-  // No priced rows is acceptable for a verified Price on Request Brochure.
-  else if (source) {
-    const expected = Array.from(
-      { length: source.pax_max - source.pax_min + 1 },
-      (_, index) => source.pax_min + index,
-    );
-    const missing = expected.filter((pax) => !rows.some((row) => row.pax === pax));
-    // Missing pax rates are shown as Price Not Available rather than invented.
-  }
+  // Missing pax/transport/hotel rate combinations are recorded as coverage warnings.
+  // They never become zero-value selling prices or block a content-only package.
   return { eligible: reasons.length === 0, reasons };
 }
 
