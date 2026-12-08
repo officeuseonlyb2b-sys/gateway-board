@@ -16,3 +16,11 @@ verify_jwt = false
 
 [functions.invite-employee]
 verify_jwt = false
+
+[functions.portal-public-packages]
+# Read-only, published-only public projection; no private prices or source docs.
+verify_jwt = false
+
+[functions.persist-reviewed-pdf-brochure]
+# Uses caller JWT and linked active CRM employee inside the function.
+verify_jwt = false
