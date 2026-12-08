@@ -1180,7 +1180,34 @@ function ItineraryMasterPage() {
                       ))}
                     </div>
                   ) : (
-                    <p className="mt-1">No exact finalized Brochure Costing matches this PDF query and saved Programme route. The imported service prices are not a complete approved package rate. Complete/verify the CRM Brochure Costing separately; the itinerary remains saveable.</p>
+                    <div className="mt-2 space-y-2 rounded border border-amber-200 bg-white p-3">
+                      <strong className="text-slate-900">Review PDF Package Pricing & Original Document</strong>
+                      {pdfPriceReview ? (
+                        <>
+                          <p>{pdfPriceReview.scenarios.length} positive final per-person package prices identified · {pdfPriceReview.hotelCategories.length} hotel options · {pdfPriceReview.transportOptions.length} vehicle types · {pdfPriceReview.paxMin}–{pdfPriceReview.paxMax} pax · {pdfPriceReview.validityFrom} to {pdfPriceReview.validityTill}.</p>
+                          {pdfPriceReview.warnings.length > 0 && (
+                            <p className="text-amber-800">{pdfPriceReview.warnings.length} coverage/duplicate notices. Missing combinations stay Price Not Available; inspect the source PDF.</p>
+                          )}
+                          <label className="block text-xs font-semibold">Original CRM Brochure PDF (private evidence)
+                            <input type="file" accept=".pdf,application/pdf" className="mt-1 block w-full text-xs"
+                              onChange={(event) => { setPdfSourceFile(event.target.files?.[0] || null); setPdfPricingReviewed(false); }} />
+                          </label>
+                          <p className="text-slate-600">{pdfSourceFile ? "Selected: " + pdfSourceFile.name : "Re-select the exact PDF used for importing this itinerary. The source is hashed and retained privately for the independent approver."}</p>
+                          <label className="flex items-start gap-2 text-xs font-medium text-slate-900">
+                            <input type="checkbox" checked={pdfPricingReviewed}
+                              onChange={(event) => setPdfPricingReviewed(event.target.checked)} />
+                            I have reviewed the original PDF, selling-price matrix, hotel/vehicle/pax combinations, and validity. This submits a reviewable document, NOT an approved Portal rate.
+                          </label>
+                          <Button type="button" size="sm" disabled={pdfPricingSubmitting || !pdfSourceFile || !pdfPricingReviewed}
+                            onClick={() => void submitPdfBrochurePricing()}>
+                            {pdfPricingSubmitting ? "Saving private original & pricing review…" : "Save PDF Brochure Pricing for Independent Approval"}
+                          </Button>
+                        </>
+                      ) : (
+                        <p className="text-amber-800">The PDF prices are not yet structurally eligible. Confirm the Programme is Cloud Synced and every package option, validity period, pax and occupancy has valid data.</p>
+                      )}
+                      <p className="text-[11px] text-slate-600">An authentic saved CRM quotation can alternatively be matched above. PDF-origin pricing goes through private original-file review and a separate authorised approver; it cannot auto-publish.</p>
+                    </div>
                   )}
                 </div>
               )}
@@ -1294,7 +1321,12 @@ function ItineraryMasterPage() {
               {record.portalSnapshot ? <dl className="mt-2 space-y-1 text-[10px]"><InfoLine label="Server snapshot" value={record.portalSnapshot.id} /><InfoLine label="Brochure version" value={`V${record.portalSnapshot.version}`} /><InfoLine label="Portal approval" value={record.portalSnapshot.status} /><InfoLine label="Submitted" value={record.portalSnapshot.submittedAt || "Server timestamp unavailable"} /></dl> : <p className="mt-2 text-[10px] text-amber-700">No server-confirmed snapshot has been submitted.</p>}
               <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={submittingSnapshot || !portalBrochureEligible || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
               {approvalQueue.length > 0 && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Portal Pricing Approval Queue</p>{approvalQueue.map((item) => <Button key={item.id} variant="outline" className="h-auto w-full justify-start whitespace-normal p-2 text-left text-[10px]" onClick={() => void openQueueSnapshot(item.id)}>{item.programme_id} · V{item.version} · {item.snapshot_hash.slice(0, 12)}</Button>)}</div>}
-              {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p><pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
+              {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p>{queueSnapshot.pdfSource && <div className="my-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs">
+                <strong>Original privately stored PDF</strong>
+                <p>SHA-256: <code>{queueSnapshot.pdfSource.sha256}</code></p>
+                <a className="text-blue-700 underline" href={queueSnapshot.pdfSource.downloadUrl} target="_blank" rel="noreferrer">Open original source PDF for independent price verification</a>
+                <p>After inspecting it, include the first 12 SHA characters in the attestation reference.</p>
+              </div>}<pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
               {authLifecycle.employee?.role === "Super Admin" && record.portalSnapshot?.status === "Pending" && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Independent Super Admin review</p><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveSnapshot()}>Approve server snapshot</Button><p className="text-[10px] text-slate-500">The server rejects self-approval and revalidates the immutable price matrix.</p></div>}
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
