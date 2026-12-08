@@ -36,7 +36,7 @@ function currencyValue(fragments: readonly PdfQuoteFragment[], page: number, xMi
   return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 
-function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[]): PdfSourcePrice[] {
+export function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[]): PdfSourcePrice[] {
   const prices: PdfSourcePrice[] = [];
   const add = (category: PdfSourcePrice["category"], item: string, priceBasis: string, amount: number | null) => {
     if (amount === null) return;
