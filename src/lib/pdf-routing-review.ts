@@ -23,6 +23,26 @@ export function lastPdfCity(value: string): string {
 
 const unique = (cities: string[]) => [...new Set(cities.filter(Boolean))];
 
+/** Non-destructive PDF normalization, applied after whatever local parser is in use.
+ * Preserve existing day descriptions and service selections while repairing city
+ * cells that accidentally contain an entire arrow-separated route. */
+export function normalizePdfImportedRouteFields(data: Partial<ItineraryRecord>): Partial<ItineraryRecord> {
+  const days = data.days?.map((day) => ({
+    ...day,
+    cities: unique((day.cities?.length ? day.cities : [day.route || ""]).flatMap(splitPdfRouteCities)),
+    overnightCity: lastPdfCity(day.overnightCity || ""),
+  }));
+  const first = data.startCity || days?.[0]?.cities?.[0] || days?.[0]?.route || "";
+  const last = data.endCity || days?.at(-1)?.cities.at(-1) || days?.at(-1)?.route || "";
+  return {
+    ...data,
+    startCity: firstPdfCity(first),
+    endCity: lastPdfCity(last),
+    ...(days ? { days } : {}),
+  };
+}
+
+
 /** Review-only conversion. Never supplies Brochure monetary scenarios or approval. */
 export function reviewedPdfProgramme(
   record: ItineraryRecord,
