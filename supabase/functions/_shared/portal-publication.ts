@@ -25,9 +25,27 @@ export function validationErrors(input: PortalPublishInput): string[] {
 export function publicPayload(input: PortalPublishInput, banner: { url: string; bucket: string; path: string; version: string }) {
   const i = input.itinerary; const days = (i.days as Array<Record<string, unknown>>).map((d) => ({ dayLabel: `Day ${d.day}`, title: String(d.title || ""), body: [d.description,d.sightseeing,d.activities].filter(Boolean).join("\n") }));
   const scenarios = Array.isArray(input.brochure.scenarios) ? input.brochure.scenarios as Array<Record<string,unknown>> : [];
-  const categories = ["3 Star", "4 Star", "5 Star"];
   const normalise = (category: string) => category.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const available = new Set(scenarios.filter(s => Number.isFinite(Number(s.price_per_person)) && Number(s.price_per_person) > 0 && s.pax && s.occupancy && s.accommodation_option_id).map(s => normalise(String(s.hotel_category || ""))));
-  const pricingAvailability = { status: scenarios.length ? "partial-or-ready" : "price-on-request", hotelCategories: categories.map(category => ({ category, available: [...available].some(value => value.includes(normalise(category))), label: [...available].some(value => value.includes(normalise(category))) ? "Price available after agent verification" : "Price Not Available" })) };
+  const canonicalCategory = (label: string) => {
+    const value = normalise(label);
+    if (value.includes("excellentbudget")) return "Excellent Budget";
+    if (value.includes("3stardeluxe")) return "3 Star Deluxe";
+    if (value.includes("3star")) return "3 Star";
+    if (value.includes("4star")) return "4 Star";
+    if (value.includes("5star")) return "5 Star";
+    return label.trim();
+  };
+  const categories = [...new Set(["Excellent Budget", "3 Star", "3 Star Deluxe", "4 Star", "5 Star", ...scenarios.map((s) => canonicalCategory(String(s.hotel_category || "")))])].filter(Boolean);
+  const available = new Set(scenarios
+    .filter(s => Number.isFinite(Number(s.price_per_person)) && Number(s.price_per_person) > 0 && s.pax && s.occupancy && s.accommodation_option_id)
+    .map(s => canonicalCategory(String(s.hotel_category || ""))));
+  const pricingAvailability = {
+    status: scenarios.length ? "partial-or-ready" : "price-on-request",
+    hotelCategories: categories.map(category => ({
+      category,
+      available: available.has(category),
+      label: available.has(category) ? "Price available after agent verification" : "Price Not Available",
+    })),
+  };
   return { schemaVersion: 1, pricingAvailability, code: String(i.code), slug: slugify(String(i.code)), title: String(i.title), durationDays: Number(i.duration && (i.duration as Record<string,unknown>).days), durationNights: Number(i.duration && (i.duration as Record<string,unknown>).nights), nightsDerived: false, routeRaw: String(i.route), highlights: i.highlights || [], itineraries: days, inclusions: i.inclusions || [], exclusions: i.exclusions || [], facts: (i.facts || []).map((description: string) => ({ title: "Travel information", description })), publicNotes: i.notes || [], media: { hero: null, banner: { ...banner, alt: String(i.title) }, highlights: [], itinerary: [] }, status: "published", source: { workbook: "CRM Itinerary Builder", revision: Number(i.contentVersion || 1), importMode: "published" }, reviewFlags: [] };
 }
