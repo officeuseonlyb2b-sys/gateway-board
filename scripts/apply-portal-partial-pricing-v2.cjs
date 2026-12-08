@@ -85,7 +85,7 @@ try {
    if(old===null && p.endsWith("portal-public-packages/index.ts"))old=show("origin/integration/vps-portal-public-reader",p);
    if(local===next)continue;
    if(local===null){
-     if(old!==null)throw Error("STOP: Your local CRM lacks an existing file: "+p);
+     if(old!==null && !p.endsWith("portal-public-packages/index.ts"))throw Error("STOP: Your local CRM lacks an existing file: "+p);
      changes.push({p,old:null,next});
      continue;
    }
