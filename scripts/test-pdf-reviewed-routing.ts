@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { exactSavedBrochuresForPdf, firstPdfCity, lastPdfCity, reviewedPdfProgramme, splitPdfRouteCities } from "../src/lib/pdf-routing-review";
+import { exactSavedBrochuresForPdf, firstPdfCity, lastPdfCity, normalizePdfImportedRouteFields, reviewedPdfProgramme, splitPdfRouteCities } from "../src/lib/pdf-routing-review";
 import type { ItineraryRecord } from "../src/lib/itineraries-store";
 import { hasCompleteSavedRouting } from "../src/lib/itineraries-store";
 import { programmeRoutingFingerprint } from "../src/lib/programme-routing-identity";
@@ -9,6 +9,17 @@ import type { BrochureVersion } from "../src/lib/brochures-store";
 assert.deepEqual(splitPdfRouteCities(" Indore → Ujjain → Omkareshwar "), ["Indore", "Ujjain", "Omkareshwar"]);
 assert.equal(firstPdfCity("Indore → Ujjain"), "Indore");
 assert.equal(lastPdfCity("Mandu → Indore"), "Indore");
+const normalised = normalizePdfImportedRouteFields({
+  startCity: "Indore → Ujjain", endCity: "Mandu → Indore",
+  days: [{ day: 1, title: "Day 1", route: "Indore → Ujjain", cities: ["Indore → Ujjain"],
+    overnightCity: "Ujjain", meals: "CP", description: "Retain this authored description",
+    sightseeing: "", activities: "", hotelNotes: "" }],
+});
+assert.equal(normalised.startCity, "Indore");
+assert.equal(normalised.endCity, "Indore");
+assert.deepEqual(normalised.days?.[0].cities, ["Indore", "Ujjain"]);
+assert.equal(normalised.days?.[0].description, "Retain this authored description");
+
 const days = [
   {day:1,title:"Indore → Ujjain",route:"Indore → Ujjain",cities:["Indore → Ujjain"],overnightCity:"Ujjain",tourTitles:["HDCT"],meals:"CP",description:"",sightseeing:"",activities:"",hotelNotes:""},
   {day:2,title:"Ujjain → Omkareshwar",route:"Ujjain → Omkareshwar",cities:["Ujjain","Omkareshwar"],overnightCity:"Omkareshwar",tourTitles:[],meals:"CP",description:"",sightseeing:"",activities:"",hotelNotes:""},
