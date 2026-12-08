@@ -1,5 +1,6 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
+import { firstPdfCity, lastPdfCity, splitPdfRouteCities } from "@/lib/pdf-routing-review";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -247,7 +248,7 @@ export function parseBrochureCostingPdfFragments(
       service.city ? service.city + " — " + service.title : service.title));
     return {
       day, title: titles.join(" + ") || (route ? "Day "+day+" — "+route : "Day "+day),
-      route, cities: unique(route.split(/\s*→\s*/)),
+      route, cities: unique(splitPdfRouteCities(route)),
       overnightCity: day < (durationDays || dayAnchors.length) ? stay : "",
       travelMode: "", tourTitles: titles,
       tourSelections: selections,
@@ -304,8 +305,8 @@ export function parseBrochureCostingPdfFragments(
   warnings.push("Detailed day-by-day narrative descriptions are absent from this pricing PDF and must be added manually or sourced from a verified saved CRM Programme.");
   warnings.push("PDF import is editable content only. It does not grant a valid Brochure pricing snapshot, approval, or Portal publication.");
 
-  const startCity = days[0]?.cities[0] || routeSummary.split("→")[0]?.trim() || "";
-  const endCity = days.at(-1)?.cities.at(-1) || "";
+  const startCity = firstPdfCity(days[0]?.cities[0] || "") || firstPdfCity(days[0]?.route || "") || firstPdfCity(routeSummary);
+  const endCity = lastPdfCity(days.at(-1)?.cities.at(-1) || "") || lastPdfCity(days.at(-1)?.route || "") || lastPdfCity(routeSummary);
   const noteItems = unique([
     ...pleaseNotes,
     ...optionals.map((item) => "Optional / Supplement — " + item),
