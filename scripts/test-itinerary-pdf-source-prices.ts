@@ -17,10 +17,17 @@ put(2, 289, 166, "Fixed Total / Pax Range"); put(2, 542, 166, "₹1,000"); put(2
 put(4, 33, 308, "FINAL MEALS PRICE PP");
 put(4, 681, 308, "₹1,796"); put(4, 733, 308, "₹2,179"); put(4, 800, 308, "₹0");
 
+put(1, 193, 533, "Final Total");
+put(1, 269, 533, "₹13,283"); put(1, 339, 533, "₹15,593");
+put(1, 410, 533, "₹17,903"); put(1, 480, 533, "₹15,593");
+put(1, 550, 533, "₹17,903"); put(1, 620, 533, "₹20,790");
+
 const prices = extractSourceSellingPrices(rows);
 const byName = (name: string) => prices.find((row) => row.item.includes(name));
 
-assert.equal(prices.length, 7);
+assert.equal(prices.length, 13);
+assert.equal(byName("Hindi optional guides — 1–5 pax")?.sellingPrice, 13283);
+assert.equal(byName("English optional guides — 15+ pax")?.sellingPrice, 20790);
 assert.equal(byName("Ertiga")?.sellingPrice, 25988);
 assert.equal(byName("Crysta")?.sellingPrice, 34650);
 assert.equal(byName("Urbania")?.sellingPrice, 60638);
