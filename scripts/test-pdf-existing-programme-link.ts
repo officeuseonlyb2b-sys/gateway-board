@@ -3,7 +3,7 @@ import type { ItineraryRecord } from "../src/lib/itineraries-store";
 import type { CloudRouting } from "../src/lib/crm-routing-registry";
 import type { SavedQuote } from "../src/lib/quotes-store";
 import { programmeRoutingFingerprint } from "../src/lib/programme-routing-identity";
-import { toCloudProgramme } from "../src/lib/crm-routing-registry";
+import { savedProgrammeFromCloud } from "../src/lib/pdf-existing-programme-match";
 import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "../src/lib/pdf-existing-programme-match";
 
 const pdf: ItineraryRecord = {
@@ -32,7 +32,7 @@ const route: CloudRouting = {
   ],
   routing_fingerprint:"",
 };
-route.routing_fingerprint=programmeRoutingFingerprint(toCloudProgramme(route))!;
+route.routing_fingerprint=programmeRoutingFingerprint(savedProgrammeFromCloud(route))!;
 assert.match(route.routing_fingerprint,/^route-v1-/);
 const before=JSON.stringify(pdf.sourcePricing);
 const verified=verifyPdfAgainstCloudProgrammes(pdf,[route]);
@@ -66,7 +66,7 @@ const matchingQuote={
  ...otherQuote,brochure_source:{programme_id:route.programme_id},
 } as SavedQuote;
 assert.equal(verifyPdfAgainstCloudProgrammes(numbered,[route],[matchingQuote]).status,"matched");
-const localMatches=findUnverifiedPdfProgrammeHints(pdf,[toCloudProgramme(route)]);
+const localMatches=findUnverifiedPdfProgrammeHints(pdf,[savedProgrammeFromCloud(route)]);
 assert.deepEqual(localMatches,[{code:"EMPMAH02",name:"Mahakaal Darshan"}]);
-assert.equal(findUnverifiedPdfProgrammeHints(pdf,[{...toCloudProgramme(route),status:"Archived"}]).length,0);
+assert.equal(findUnverifiedPdfProgrammeHints(pdf,[{...savedProgrammeFromCloud(route),status:"Archived"}]).length,0);
 console.log("PASS: PDF links only the exact unique active saved Cloud Programme; route/name/overnight/duration/quote hash conflicts and ambiguities blocked; price reference unchanged.");
