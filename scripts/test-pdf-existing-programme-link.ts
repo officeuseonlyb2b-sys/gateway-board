@@ -91,6 +91,10 @@ const brochureQuote = {
 assert.deepEqual(findBrochureCostingSourceHints(pdf,[brochureQuote],[],cities),[
   {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Saved Brochure Costing"},
 ]);
+const legacyBrochureQuote = { ...brochureQuote,brochure_source:undefined } as SavedQuote;
+assert.deepEqual(findBrochureCostingSourceHints(pdf,[legacyBrochureQuote],[],cities),[
+  {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Saved Brochure Costing"},
+]);
 const draftRecord={wizard_state:brochureDraft} as DraftRecord;
 assert.deepEqual(findBrochureCostingSourceHints(pdf,[],[draftRecord],cities),[
   {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Brochure Costing Draft"},
