@@ -885,6 +885,23 @@ function ItineraryMasterPage() {
                      <p className="text-xs font-bold text-emerald-800">PDF Imported: {pdfImportSummary.fileName} · {record.days.length} days · {record.inclusions.length} inclusions · {record.exclusions.length} exclusions · {record.notes.length} optional/note items</p>
                      <p className="mt-1 text-xs text-slate-600">Details are filled below as an unsaved draft. A PDF never imports an approved Brochure price or Portal approval.</p>
                      <p className="mt-1 text-xs text-slate-600">Day descriptions are filled only when the exact city and tour title match an active Destination &amp; Tours Master description. Unavailable descriptions remain blank for review.</p>
+                     {Array.isArray(record.sourcePricing) && record.sourcePricing.some((item) => Boolean(item && typeof item === "object" && "sellingPrice" in item)) && (
+                       <section className="mt-3 rounded-md border border-sky-200 bg-sky-50 p-2">
+                         <p className="text-xs font-bold text-sky-950">Imported selling prices — PDF reference only</p>
+                         <p className="mt-1 text-xs text-sky-900">These amounts are copied from the quotation PDF, not a verified final per-person package rate. Hotel rates and independent Brochure approval must be completed in CRM before publication.</p>
+                         <div className="mt-2 overflow-x-auto">
+                           <table className="w-full min-w-[480px] text-left text-xs">
+                             <thead><tr className="border-b border-sky-200"><th className="py-1 pr-2">Service</th><th className="py-1 pr-2">Applicable basis</th><th className="py-1 text-right">Selling amount</th></tr></thead>
+                             <tbody>
+                               {record.sourcePricing.filter((item) => Boolean(item && typeof item === "object" && "sellingPrice" in item)).map((item, index) => {
+                                 const price = item as { category?: string; item?: string; priceBasis?: string; sellingPrice?: number };
+                                 return <tr key={index} className="border-b border-sky-100"><td className="py-1 pr-2">{price.category} · {price.item}</td><td className="py-1 pr-2">{price.priceBasis}</td><td className="py-1 text-right tabular-nums">{typeof price.sellingPrice === "number" ? "₹" + price.sellingPrice.toLocaleString("en-IN") : "—"}</td></tr>;
+                               })}
+                             </tbody>
+                           </table>
+                         </div>
+                       </section>
+                     )}
                      {pdfImportSummary.warnings.length > 0 && <details className="mt-2 rounded border border-amber-300 bg-amber-50 p-2" open><summary className="cursor-pointer text-xs font-bold text-amber-900">Review Required ({pdfImportSummary.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-900">{pdfImportSummary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
                    </div>
                  )}
