@@ -386,7 +386,7 @@ function ItineraryMasterPage() {
     if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
     if (validation.length) { toast.error("Resolve the publication validation issues first."); return; }
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) { toast.error("Link an exact saved Brochure pricing version before publishing."); return; }
-    if (linkedPricingCoverage?.readiness !== "Ready") { toast.error("Published pricing coverage must be complete before publishing."); return; }
+    if (linkedPricingVersion.validation_errors.length) { toast.error("Resolve invalid Brochure pricing entries before publishing. Missing hotel/category prices may remain unavailable."); return; }
     if (record.portalSnapshot?.status !== "Approved") { toast.error(record.portalSnapshot ? `Portal approval is ${record.portalSnapshot.status}. A separately approved snapshot is required.` : "Submit this saved Brochure pricing snapshot for independent approval first."); return; }
     setPublishingPortal(true);
     try {
@@ -401,7 +401,7 @@ function ItineraryMasterPage() {
   const submitSnapshot = async () => {
     if (!portalBrochureEligible) return toast.error("Only a completed Brochure Costing can be submitted for Portal pricing approval.");
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) return toast.error("Select an exact saved Brochure version first.");
-    if (linkedPricingCoverage?.readiness !== "Ready") return toast.error("Complete the saved Brochure pricing coverage before submission.");
+    if (linkedPricingVersion.validation_errors.length) return toast.error("Resolve invalid pricing entries first. Missing hotel-category prices can remain Price Not Available.");
     setSubmittingSnapshot(true);
     try { const server = await submitPortalBrochureSnapshot(linkedPricingVersion); const updated = { ...record, portalSnapshot: { id: server.id, status: server.status, version: server.version, submittedAt: server.submittedAt, approvedAt: server.approvedAt } }; await saveItinerary(updated); setRecord(updated); setRecords((items) => items.map((item) => item.id === updated.id ? updated : item)); toast.success(`Snapshot ${server.id} confirmed as ${server.status}.`); } catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot submission failed."); } finally { setSubmittingSnapshot(false); }
   };
