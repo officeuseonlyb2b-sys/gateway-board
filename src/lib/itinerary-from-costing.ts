@@ -41,6 +41,23 @@ export function isPortalBrochureCostingLink(
   quote: SavedQuote | undefined,
   version: BrochureVersion | undefined,
 ): boolean {
+  // A privately stored original PDF is a distinct documentary source, not a
+  // fabricated generated CRM quote. Its server-confirmed brochure lineage is
+  // eligible to SUBMIT for independent approval, never immediate publication.
+  if (version?.source_kind === "Reviewed PDF") {
+    const sha = record.sourcePdfSha256 || "";
+    return Boolean(record.importIdentity?.startsWith("crm-pdf-review:") &&
+      /^[a-f0-9]{64}$/.test(sha) &&
+      version.source_quote_id === "pdf:sha256:" + sha &&
+      version.source_quote_hash === sha &&
+      record.costingQuoteId === version.source_quote_id &&
+      version.status === "Ready for Review" &&
+      version.validation_errors.length === 0 &&
+      record.programmeId && record.routingFingerprint &&
+      version.programme_id === record.programmeId &&
+      version.route_fingerprint === record.routingFingerprint &&
+      record.brochureVersionId === version.id);
+  }
   return Boolean(
     quote && version &&
     isFinalizedBrochureRouting(quote) &&
