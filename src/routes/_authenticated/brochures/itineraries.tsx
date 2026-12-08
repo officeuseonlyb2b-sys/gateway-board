@@ -1019,6 +1019,17 @@ function ItineraryMasterPage() {
                  <div className="md:col-span-6 rounded-lg border border-sky-200 bg-sky-50 p-3">
                    <h3 className="text-sm font-bold text-sky-950">Step 2 — Review & Save PDF Routing to Itinerary Master</h3>
                    <p className="mt-1 text-xs text-sky-900">The day-wise route is imported, but is not a saved CRM Programme yet. Confirm each day's route and overnight city using the pencil editor below, enter a unique Programme Code, then save and sync. Existing matching Cloud routing is reused, never overwritten.</p>
+                   <div className="mt-2 space-y-1">
+                     {record.days.map((day, index) => (
+                       <div className="grid items-center gap-2 rounded border border-sky-100 bg-white p-2 text-xs sm:grid-cols-[60px_minmax(0,1fr)_180px]" key={day.day}>
+                         <strong>Day {day.day}</strong>
+                         <span>{day.route || "Route missing — use day editor below"}</span>
+                         <label className="font-medium">Overnight {day.day === record.daysCount ? "(departure)" : "*"}
+                           <Input className="mt-1 h-8" aria-label={`PDF Day ${day.day} overnight city`} placeholder={day.day === record.daysCount ? "Leave blank" : "Required overnight city"} value={day.overnightCity || ""} onChange={(event) => update("days", record.days.map((item, idx) => idx === index ? { ...item, overnightCity: event.target.value } : item))} />
+                         </label>
+                       </div>
+                     ))}
+                   </div>
                    <div className="mt-2 flex flex-wrap items-end gap-2">
                      <label className="min-w-52 grow text-xs font-medium text-slate-800">Programme Code (not printed in the PDF)
                        <Input className="mt-1 h-9 bg-white" value={pdfProgrammeCode} onChange={(event) => setPdfProgrammeCode(event.target.value.toUpperCase())} placeholder="e.g. EMPIND05" />
