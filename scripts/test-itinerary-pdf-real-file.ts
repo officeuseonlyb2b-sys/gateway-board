@@ -74,7 +74,7 @@ try {
       f.x >= 115 && f.x < 133 && f.y >= 126 && f.y < 355);
     console.error("DIAGNOSTIC pax-cell fragments:", pax.length,
       JSON.stringify(pax.slice(0, 6).map((f) => [Math.round(f.x * 10) / 10, Math.round(f.y * 10) / 10, f.text])));
-    const firstPax = pax.find((f) => /^\\d{1,2}$/.test(f.text.trim()));
+    const firstPax = pax.find((f) => /^\d{1,2}$/.test(f.text.trim()));
     const y = firstPax?.y ?? 131.4;
     const vehicle = pageOne.filter((f) =>
       f.x >= 23 && f.x < 112 && Math.abs(f.y - y) <= 5.2);
