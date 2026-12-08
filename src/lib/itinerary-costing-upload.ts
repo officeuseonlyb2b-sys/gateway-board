@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { isCompletedItineraryCosting } from "@/lib/itinerary-from-costing";
+import { isFinalizedBrochureRouting } from "@/lib/itinerary-from-costing";
 import type { SavedQuote } from "@/lib/quotes-store";
 
 export const ITINERARY_COSTING_UPLOAD_KIND = "CRM_COMPLETED_COSTING_V1";
@@ -34,7 +34,7 @@ export function parseCompletedCostingUpload(
     if (payload?.kind !== ITINERARY_COSTING_UPLOAD_KIND || payload.schemaVersion !== 1)
       throw new Error("This is not a CRM Completed Costing export. Use 'Download for Itinerary Builder' from the completed costing.");
     const quote = payload.quote;
-    if (!quote || typeof quote !== "object" || !isCompletedItineraryCosting(quote) ||
+    if (!quote || typeof quote !== "object" || !isFinalizedBrochureRouting(quote) ||
         !quote.id || !quote.quote_number || !quote.draft_snapshot ||
         !Array.isArray(quote.itinerary) || !quote.inclusions || !quote.addons)
       throw new Error("This file does not contain a verified-format completed costing with day-by-day routing.");
@@ -62,7 +62,7 @@ export function parseCompletedCostingUpload(
       try { payload = JSON.parse(chunks.map((row) => row[1]).join("")); }
       catch { throw new Error("CRM costing workbook contains unreadable itinerary data."); }
       if (payload.kind !== ITINERARY_COSTING_UPLOAD_KIND || payload.schemaVersion !== 1 ||
-          !payload.quote || !isCompletedItineraryCosting(payload.quote) ||
+          !payload.quote || !isFinalizedBrochureRouting(payload.quote) ||
           !payload.quote.id || !payload.quote.quote_number ||
           !payload.quote.draft_snapshot || !Array.isArray(payload.quote.itinerary) ||
           !payload.quote.inclusions || !payload.quote.addons)
@@ -82,7 +82,7 @@ export function parseCompletedCostingUpload(
     const title = firstCells.find((value) => /^tour\s*:/i.test(value))?.replace(/^tour\s*:\s*/i, "").trim();
     const nightsRaw = firstCells.find((value) => /^duration\s*:/i.test(value))?.match(/(\d+)\s*nights?/i)?.[1];
     const candidates = availableQuotes.filter((quote) =>
-      quote.quote_number.trim() === quoteNumber && isCompletedItineraryCosting(quote));
+      quote.quote_number.trim() === quoteNumber && isFinalizedBrochureRouting(quote));
     if (candidates.length !== 1) {
       if (candidates.length > 1)
         throw new Error("More than one completed costing shares this Quote No. Upload its full 'Download for Itinerary Builder' file to select the exact version.");
