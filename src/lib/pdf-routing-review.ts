@@ -1,6 +1,8 @@
 import type { ItineraryRecord, ItineraryRoutingSnapshot } from "@/lib/itineraries-store";
 import type { SavedProgram, ProgramRoutingRow } from "@/lib/wizard/agents-store";
-import { programmeRoutingFingerprint } from "@/lib/programme-routing-identity";
+import type { SavedQuote } from "@/lib/quotes-store";
+import type { BrochureVersion } from "@/lib/brochures-store";
+import { programmeRoutingFingerprint, quoteMatchesProgrammeRouting, type RouteCityReference } from "@/lib/programme-routing-identity";
 
 /** Split genuine route arrows. A PDF table sometimes stores "Indore → Ujjain" in
  * a single city cell; that is a route, not a valid city name. */
@@ -113,4 +115,38 @@ export function reviewedPdfProgramme(
     savedAt: new Date().toISOString(),
   };
   return { programme, snapshot };
+}
+
+/** Only a genuine saved, route-identical Brochure version is linkable.
+ * A PDF query number by itself is never an approved source quotation. */
+export function exactSavedBrochuresForPdf(
+  record: ItineraryRecord,
+  programme: SavedProgram | undefined,
+  quotes: readonly SavedQuote[],
+  brochures: readonly BrochureVersion[],
+  cities: RouteCityReference[],
+): Array<{ quote: SavedQuote; version: BrochureVersion }> {
+  const query = record.importIdentity?.startsWith("crm-pdf-review:")
+    ? record.importIdentity.slice("crm-pdf-review:".length).trim().toLowerCase()
+    : "";
+  if (!query || !programme || record.programmeId !== programme.id) return [];
+  const fingerprint = programmeRoutingFingerprint(programme);
+  if (!fingerprint || fingerprint !== record.routingFingerprint) return [];
+  const matches = quotes.filter((quote) =>
+    [quote.query_id, quote.quote_number, quote.display_number].some((value) =>
+      typeof value === "string" && value.trim().toLowerCase() === query) &&
+    ["Generated", "Sent", "Accepted"].includes(quote.status) &&
+    quote.draft_snapshot?.query_type === "Brochure" &&
+    quoteMatchesProgrammeRouting(quote, programme, cities));
+  return matches.flatMap((quote) =>
+    brochures
+      .filter((version) =>
+        version.source_quote_id === quote.id &&
+        version.source_quote_hash && version.source_quote_hash === quote.content_hash &&
+        version.programme_id === programme.id &&
+        version.route_fingerprint === fingerprint &&
+        version.validation_errors.length === 0 &&
+        ["Published", "Ready for Review"].includes(version.status))
+      .map((version) => ({ quote, version })),
+  ).sort((left, right) => right.version.version - left.version.version);
 }
