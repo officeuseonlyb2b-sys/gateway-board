@@ -140,7 +140,12 @@ export function savedBrochureCostingEligibility(
   const reasons: string[] = [];
   if (!source?.programme_id?.trim())
     reasons.push("Programme not linked to a canonical Programme ID");
-  if (quote.costing_complete !== true) reasons.push("Not finalised");
+  // Missing rate combinations may be sold as Price on Request, but actual
+  // non-pricing validation errors still block the immutable Brochure snapshot.
+  const nonCoverageWarnings = (quote.validation_warnings || []).filter((warning) =>
+    !/hotel.*(?:rate|price).*(?:missing|not configured|not selected|unavailable|validity)|(?:missing|unavailable|not configured).*(?:hotel|accommodation|rate|pricing)|(?:rate|pricing).*coverage|no valid.*pricing scenario/i.test(warning));
+  if (quote.costing_complete !== true && nonCoverageWarnings.length)
+    reasons.push("Unresolved non-pricing costing validations");
   if (
     !source?.validity_from ||
     !source?.validity_till ||
@@ -156,14 +161,14 @@ export function savedBrochureCostingEligibility(
   )
     reasons.push("Invalid Pax range");
   const rows = quote.rate_sheet_rows || [];
-  if (!rows.length) reasons.push("Missing Pax-range pricing");
+  // No priced rows is acceptable for a verified Price on Request Brochure.
   else if (source) {
     const expected = Array.from(
       { length: source.pax_max - source.pax_min + 1 },
       (_, index) => source.pax_min + index,
     );
     const missing = expected.filter((pax) => !rows.some((row) => row.pax === pax));
-    if (missing.length) reasons.push(`Missing Pax-range pricing for ${missing.join(", ")} Pax`);
+    // Missing pax rates are shown as Price Not Available rather than invented.
   }
   return { eligible: reasons.length === 0, reasons };
 }
@@ -329,14 +334,12 @@ export async function createBrochureFromQuote(
   const existing = records.find((item) => item.source_quote_id === quote.id);
   if (existing) return existing;
   const scenarios = scenariosFromQuote(quote);
-  // Preserve unresolved snapshot issues: a partly priced brochure is a valid
-  // draft, but cannot be published simply because some rows are priced.
-  const validation_errors = [
-    ...(quote.costing_complete === false ? quote.validation_warnings || [] : []),
-    ...(!scenarios.length
-      ? ["No valid, non-zero saved pricing scenarios were found in this costing snapshot."]
-      : []),
-  ].filter((message, index, values) => Boolean(message) && values.indexOf(message) === index);
+  // Missing rate combinations are availability notices, not validation failures.
+  // Other costing defects are still blocking errors and are verified server-side.
+  const missingRatePattern = /hotel.*(?:rate|price).*(?:missing|not configured|not selected|unavailable|validity)|(?:missing|unavailable|not configured).*(?:hotel|accommodation|rate|pricing)|(?:rate|pricing).*coverage|no valid.*pricing scenario/i;
+  const sourceWarnings = quote.validation_warnings || [];
+  const validation_errors = sourceWarnings.filter((warning) => !missingRatePattern.test(warning));
+  const coverageNotices = sourceWarnings.filter((warning) => missingRatePattern.test(warning));
   const at = new Date().toISOString();
   const routeFingerprint = quoteRoutingFingerprint(quote, cities);
   const sameRouteVersions = routeFingerprint
@@ -364,7 +367,7 @@ export async function createBrochureFromQuote(
     route_fingerprint: routeFingerprint,
     scenarios,
     validation_errors,
-    coverage_warnings: source.rate_coverage_gaps ?? [],
+    coverage_warnings: [...new Set([...(source.rate_coverage_gaps ?? []), ...coverageNotices])],
     created_at: at,
     created_by: createdBy,
     updated_at: at,
@@ -382,13 +385,12 @@ export async function setBrochureStatus(id: string, status: BrochureStatus): Pro
   if (
     status === "Published" &&
     (record.validation_errors.length ||
-      (record.coverage_warnings?.length ?? 0) > 0 ||
       !record.validity_from ||
       !record.validity_till ||
-      !record.scenarios.length)
+      record.validity_from > record.validity_till)
   )
     throw new Error(
-      "A brochure needs valid dates and at least one valid saved scenario before publishing.",
+      "A brochure requires valid travel dates and no unresolved pricing-data errors; absent category prices remain unavailable.",
     );
   const next = { ...record, status, updated_at: new Date().toISOString() };
   // A successor takes over the same brochure identity. Historical snapshots
