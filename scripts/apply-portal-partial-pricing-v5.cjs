@@ -182,8 +182,13 @@ function patchPortalPublisher(local,baseText,newText){
   const old='  const prices=await admin.from("portal_package_prices").upsert(scenarios,{onConflict:"package_id,brochure_version_id,scenario_id"}); if(prices.error)return json({error:"Published price write failed"},500);';
   const newer='  if (scenarios.length) { const prices=await admin.from("portal_package_prices").upsert(scenarios,{onConflict:"package_id,brochure_version_id,scenario_id"}); if(prices.error)return json({error:"Published price write failed"},500); }';
   if(result.includes(newer))return result;
-  if(result.split(old).length!==2)throw Error("STOP: Custom portal price write differs. No files changed.");
-  return result.replace(old,newer);
+  if(result.split(old).length===2)return result.replace(old,newer);
+  // Alternate local formatting is accepted only when we can locate exactly one entire
+  // price-write statement and its existing error check. We wrap it; we never replace it.
+  const block=/\bconst\s+prices\s*=\s*await\s+admin\.from\(["']portal_package_prices["']\)\.upsert\(\s*scenarios\s*,\s*\{[\s\S]*?\}\s*\)\s*;\s*if\s*\(\s*prices\.error\s*\)\s*return\s+json\([^;]+\);/g;
+  const matches=[...result.matchAll(block)];
+  if(matches.length!==1)throw Error("STOP: Custom portal price-write sequence differs. No files changed.");
+  return result.replace(block,(statement)=>"if (scenarios.length) { "+statement+" }");
 }
 function patchPortalReader(local,baseText,newText){
   let result=local;
@@ -238,8 +243,9 @@ try {
    }
    if(local===old){changes.push({p,old:local,next});continue}
    if(old===null){
-     if(p.endsWith("portal-public-packages/index.ts") && local.includes('"reviewFlags",') && !local.includes('"reviewFlags", "pricingAvailability",')){
-       changes.push({p,old:local,next:local.replace('"reviewFlags",','"reviewFlags", "pricingAvailability",')});
+     if(p.endsWith("portal-public-packages/index.ts")){
+       const patched=patchPortalReader(local,null,next);
+       if(patched!==local)changes.push({p,old:local,next:patched});
        continue;
      }
      throw Error("STOP: Existing custom file has no safe merge base: "+p);
