@@ -24,19 +24,19 @@ function patchBrochures(local,baseText,newText){
     return content.slice(a,b);
   };
   const blocks=[
-    ['  if (quote.costing_complete !== true) reasons.push("Not finalised");','  if (\n    !source?.validity_from'],
-    ['  const rows = quote.rate_sheet_rows || [];','  return { eligible: reasons.length === 0, reasons };'],
-    ['  // Preserve unresolved snapshot issues:','  const at = new Date().toISOString();'],
-    ['  if (\n    status === "Published" &&','  const next = { ...record, status, updated_at:']
+    ['  if (quote.costing_complete !== true) reasons.push("Not finalised");','  // Missing rate combinations may be sold as Price on Request','  if (\n    !source?.validity_from'],
+    ['  const rows = quote.rate_sheet_rows || [];','  // Missing pax/transport/hotel rate combinations are recorded','  return { eligible: reasons.length === 0, reasons };'],
+    ['  // Preserve unresolved snapshot issues:','  // Missing rate combinations are availability notices, not validation failures.','  const at = new Date().toISOString();'],
+    ['  if (\n    status === "Published" &&','  if (\n    status === "Published" &&','  const next = { ...record, status, updated_at:']
   ];
   let updated=local.replace(/\r\n/g,"\n");
   const previous=baseText.replace(/\r\n/g,"\n");
   const desired=newText.replace(/\r\n/g,"\n");
-  for(const [start,end] of blocks){
-    const oldBlock=extract(previous,start,end),newBlock=extract(desired,start,end);
+  for(const [oldStart,newStart,end] of blocks){
+    const oldBlock=extract(previous,oldStart,end),newBlock=extract(desired,newStart,end);
     if(updated.includes(newBlock))continue;
     if(updated.split(oldBlock).length!==2)
-      throw Error("STOP: Custom Brochure business logic differs in "+start.slice(0,55)+". No files changed.");
+      throw Error("STOP: Custom Brochure business logic differs in "+oldStart.slice(0,55)+". No files changed.");
     updated=updated.replace(oldBlock,newBlock);
   }
   const oldLine="    coverage_warnings: source.rate_coverage_gaps ?? [],";
