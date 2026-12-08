@@ -89,10 +89,10 @@ export function findUnverifiedPdfProgrammeHints(
   record: ItineraryRecord,
   localProgrammes: readonly SavedProgram[],
   quotes: readonly SavedQuote[] = [],
-): Array<{ code: string; name: string }> {
+): Array<{ id: string; code: string; name: string }> {
   if (!record.importIdentity?.startsWith("crm-pdf-review:")) return [];
   const query=record.importIdentity.slice("crm-pdf-review:".length).trim().toLocaleLowerCase();
-  const byCode=new Map<string,{code:string;name:string}>();
+  const byCode=new Map<string,{id:string;code:string;name:string}>();
   for(const programme of localProgrammes){
     if (programme.status !== "Active" || !programme.code?.trim() ||
         !equals(programme.name,record.title) || !programme.routing?.length) continue;
@@ -112,7 +112,7 @@ export function findUnverifiedPdfProgrammeHints(
       if(quoteEvidence.length &&
          !quoteEvidence.some(q=>q.brochure_source?.programme_id===programme.id))continue;
     }
-    byCode.set(programme.code.trim().toUpperCase(),{code:programme.code,name:programme.name});
+    byCode.set(programme.code.trim().toUpperCase(),{id:programme.id,code:programme.code,name:programme.name});
   }
   return [...byCode.values()].sort((a,b)=>a.code.localeCompare(b.code));
 }
