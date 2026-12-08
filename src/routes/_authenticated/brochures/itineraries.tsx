@@ -158,6 +158,12 @@ function ItineraryMasterPage() {
   const pdfCostingInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
+  // Reset temporary Programme Code when moving between PDF imports/itineraries.
+  // Do not depend on the user's customized new-itinerary/open-record handlers.
+  useEffect(() => {
+    setPdfProgrammeCode("");
+  }, [record.id, record.importIdentity]);
+
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
     try {
       const banner = record.banner?.assetKey ? await getItineraryBanner(record.banner.assetKey) : undefined;
