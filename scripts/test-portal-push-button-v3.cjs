@@ -35,6 +35,6 @@ for(const [label,button] of cases){
   if(label==="custom properties")
     assert(output.includes('data-purpose="portal-publish"') && output.includes('aria-disabled="true"'),"Custom properties not preserved");
 }
-assert.throws(()=>parse(fixture("","onClick={() => void sendToUnreviewedService()}")),/requires explicit review/);
+assert.throws(()=>parse(fixture("","onClick={() => void sendToUnreviewedService()}")),/(?:needs|requires) explicit review/);
 assert.throws(()=>parse(fixture()+fixture()),/Expected one real Push to Portal Button/);
 console.log("PASS: V2 Push JSX scanner regression; local button customizations and publishing guards preserved.");
