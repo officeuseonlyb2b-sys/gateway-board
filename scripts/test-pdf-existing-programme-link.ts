@@ -13,8 +13,8 @@ const pdf: ItineraryRecord = {
   route:"Indore → Ujjain | Ujjain → Indore",overview:"",
   popular:false,groupOnly:false,
   days:[
-    {day:1,title:"Ujjain Full Day",route:"Indore → Ujjain",cities:["Indore","Ujjain"],overnightCity:"Ujjain",description:""},
-    {day:2,title:"Return",route:"Ujjain → Indore",cities:["Ujjain","Indore"],overnightCity:"",description:""},
+    {day:1,title:"Ujjain Full Day",route:"Indore → Ujjain",cities:["Indore","Ujjain"],overnightCity:"Ujjain",description:"",meals:"",sightseeing:"",activities:"",hotelNotes:""},
+    {day:2,title:"Return",route:"Ujjain → Indore",cities:["Ujjain","Indore"],overnightCity:"",description:"",meals:"",sightseeing:"",activities:"",hotelNotes:""},
   ],
   highlights:[],inclusions:[],exclusions:[],facts:[],notes:[],status:"Draft",
   createdAt:"2026-12-08",updatedAt:"2026-12-08",createdBy:"Tester",updatedBy:"Tester",
