@@ -30,7 +30,7 @@ function currencyValue(fragments: readonly PdfQuoteFragment[], page: number, xMi
     fragment.page === page && fragment.x >= xMin && fragment.x < xMax &&
     Math.abs(fragment.y - y) < 4)
     .sort((a, b) => a.x - b.x).map((fragment) => clean(fragment.text)).join("");
-  const match = values.match(/(?:₹|Rs\\.?\\s*)([\\d,]+(?:\\.\\d{1,2})?)/i);
+  const match = values.match(/(?:₹|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)/i);
   if (!match) return null;
   const amount = Number(match[1].replace(/,/g, ""));
   return Number.isFinite(amount) && amount > 0 ? amount : null;
@@ -50,7 +50,7 @@ function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[]): Pdf
   // Capture only FINAL SELLING TOTAL columns, never supplier base/markup/GST.
   const transport = quotePdfLines(fragments.filter((f) =>
     f.page === 2 && f.x >= 30 && f.x < 112 && f.y >= 50 && f.y < 115))
-    .filter((line) => /^Option\\s+\\d+$/i.test(line.text));
+    .filter((line) => /^Option\s+\d+$/i.test(line.text));
   for (const option of transport) {
     const vehicle = quotePdfLines(fragments.filter((f) =>
       f.page === 2 && f.x >= 114 && f.x < 478 && Math.abs(f.y - option.y) < 4))
@@ -63,19 +63,19 @@ function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[]): Pdf
       currencyValue(fragments, 2, 757, 839, option.y));
   }
   const miscellaneous = quotePdfLines(fragments.filter((f) =>
-    f.page === 2 && f.x >= 75 && f.x < 295 && f.y >= 135 && f.y < 190));
+    f.page === 2 && f.x >= 55 && f.x < 175 && f.y >= 145 && f.y < 190));
   for (const item of miscellaneous) {
     const label = item.text.trim();
-    if (!/^(Water|Welcome\\s+kit)$/i.test(label)) continue;
+    if (!/^(Water|Welcome\s+kit)$/i.test(label)) continue;
     const basis = quotePdfLines(fragments.filter((f) =>
-      f.page === 2 && f.x >= 295 && f.x < 535 && Math.abs(f.y - item.y) < 4))
+      f.page === 2 && f.x >= 178 && f.x < 535 && Math.abs(f.y - item.y) < 4))
       .map((line) => line.text).join(" ").trim();
     add("Miscellaneous", label, basis || "As printed on quotation",
       currencyValue(fragments, 2, 765, 839, item.y));
   }
   const mealRows = quotePdfLines(fragments.filter((f) =>
     f.page === 4 && f.x >= 30 && f.x < 265 && f.y >= 280 && f.y < 327));
-  const perPerson = mealRows.find((row) => /^FINAL\\s+MEALS\\s+PRICE\\s+PP$/i.test(row.text));
+  const perPerson = mealRows.find((row) => /^FINAL\s+MEALS\s+PRICE\s+PP$/i.test(row.text));
   if (perPerson) {
     add("Meals", "Optional lunches", "Per person · optional",
       currencyValue(fragments, 4, 660, 722, perPerson.y));
