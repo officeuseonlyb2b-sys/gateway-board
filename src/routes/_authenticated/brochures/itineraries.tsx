@@ -511,7 +511,7 @@ function ItineraryMasterPage() {
     try {
       if (record.programmeId || record.routingSnapshot)
         throw new Error("This itinerary already has a Programme. Review that link rather than creating a duplicate.");
-      const code = pdfProgrammeCode.trim().toUpperCase();
+      const code = (pdfProgrammeCode || record.code).trim().toUpperCase();
       const draft = reviewedPdfProgramme(record, crypto.randomUUID(), code);
       const identity = draft.snapshot.routingFingerprint;
       // Cloud lookup is mandatory: browser-local programmes are not enough to
@@ -1032,9 +1032,9 @@ function ItineraryMasterPage() {
                    </div>
                    <div className="mt-2 flex flex-wrap items-end gap-2">
                      <label className="min-w-52 grow text-xs font-medium text-slate-800">Programme Code (not printed in the PDF)
-                       <Input className="mt-1 h-9 bg-white" value={pdfProgrammeCode} onChange={(event) => setPdfProgrammeCode(event.target.value.toUpperCase())} placeholder="e.g. EMPIND05" />
+                       <Input className="mt-1 h-9 bg-white" value={pdfProgrammeCode || record.code} onChange={(event) => setPdfProgrammeCode(event.target.value.toUpperCase())} placeholder="e.g. EMPIND05" />
                      </label>
-                     <Button disabled={savingPdfRouting || !pdfProgrammeCode.trim()} onClick={() => void saveReviewedPdfRouting()}>{savingPdfRouting ? "Verifying CRM Cloud…" : "Review & Save Routing"}</Button>
+                     <Button disabled={savingPdfRouting || !(pdfProgrammeCode.trim() || record.code.trim())} onClick={() => void saveReviewedPdfRouting()}>{savingPdfRouting ? "Verifying CRM Cloud…" : "Review & Save Routing"}</Button>
                    </div>
                    <p className="mt-2 text-[11px] text-amber-900">This saves reviewed routing only. PDF guide, transport and meal figures remain reference-only. A genuine saved Brochure Costing version and independent pricing approval are still required before Portal push.</p>
                  </div>
