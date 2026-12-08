@@ -4,7 +4,7 @@
 const fs=require("node:fs"),path=require("node:path"),cp=require("node:child_process");
 const remote="origin/fix/portal-push-readiness-actionable-20261208";
 const route="src/routes/_authenticated/brochures/itineraries.tsx";
-const files=["src/lib/portal-push-readiness.ts","scripts/test-portal-push-readiness.ts"];
+const files=["src/lib/portal-push-readiness.ts","scripts/test-portal-push-readiness.ts","scripts/test-portal-push-button-v2.cjs"];
 const git=(file)=>cp.execFileSync("git",["show",remote+":"+file],{encoding:"utf8",maxBuffer:20*1024*1024,stdio:["ignore","pipe","pipe"]}).replace(/\r\n/g,"\n");
 const norm=(v)=>v.replace(/\r\n/g,"\n");
 const changes=[];
