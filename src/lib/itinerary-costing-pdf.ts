@@ -1,6 +1,7 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
 import { firstPdfCity, lastPdfCity, splitPdfRouteCities, normalizePdfImportedRouteFields } from "@/lib/pdf-routing-review";
+import { isCompactMatrixBrochurePdf, parseCompactMatrixBrochurePdf } from "@/lib/itinerary-costing-pdf-matrix";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -17,7 +18,7 @@ type PdfLine = { page: number; x: number; y: number; text: string };
 /** Values from a draft review are evidence only, never Brochure approval. */
 export type PdfSourcePrice = {
   source: "CRM Quotation Review PDF";
-  category: "Transport" | "Guides" | "Miscellaneous" | "Meals";
+  category: "Transport" | "Guides" | "Miscellaneous" | "Meals" | "Package" | "Accommodation" | "Entrances";
   item: string;
   priceBasis: string;
   sellingPrice: number;
@@ -163,6 +164,10 @@ export function parseBrochureCostingPdfFragments(
     throw new Error("Please upload a CRM 'Final Quotation Review' Brochure Costing PDF. This file is not a recognized CRM costing review.");
   if (!/Brochure Rate|Brochure Rates|Brochure\s+Costing|B2B Brochure/i.test(allText))
     throw new Error("This PDF does not contain recognizable Brochure Costing information.");
+
+  // Newer Standard Hotel Mode exports are compact three-page matrices. Use
+  // their own layout parser; the old seven-page offsets remain unchanged.
+  if (isCompactMatrixBrochurePdf(fragments)) return parseCompactMatrixBrochurePdf(fragments, fileName);
 
   const page1 = fragments.filter((item) => item.page === 1);
   const textNear = (page: readonly PdfQuoteFragment[], xMin: number, xMax: number, yMin: number, yMax: number) =>

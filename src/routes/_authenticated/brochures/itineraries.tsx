@@ -1036,8 +1036,8 @@ function ItineraryMasterPage() {
                      {Array.isArray(record.sourcePricing) && record.sourcePricing.some((item) => Boolean(item && typeof item === "object" && "sellingPrice" in item)) && (
                        <section className="mt-3 rounded-md border border-sky-200 bg-sky-50 p-2">
                          <p className="text-xs font-bold text-sky-950">Imported selling prices — PDF reference only</p>
-                         <p className="mt-1 text-xs text-sky-900">These amounts are copied from the quotation PDF, not a verified final per-person package rate. Hotel rates and independent Brochure approval must be completed in CRM before publication.</p>
-                         <div className="mt-2 overflow-x-auto">
+                         <p className="mt-1 text-xs text-sky-900">Figures may include printed final per-person package prices; they are PDF reference values only, not verified or approved Portal rates. Complete independent Brochure pricing approval before publication.</p>
+                         <div className="mt-2 max-h-[380px] overflow-auto">
                            <table className="w-full min-w-[480px] text-left text-xs">
                              <thead><tr className="border-b border-sky-200"><th className="py-1 pr-2">Service</th><th className="py-1 pr-2">Applicable basis</th><th className="py-1 text-right">Selling amount</th></tr></thead>
                              <tbody>
