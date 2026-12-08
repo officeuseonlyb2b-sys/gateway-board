@@ -10,7 +10,7 @@ import type { ItineraryRecord } from "@/lib/itineraries-store";
 import type { SavedQuote } from "@/lib/quotes-store";
 import type { SavedProgram, ProgramRoutingRow } from "@/lib/wizard/agents-store";
 import type { CloudRouting } from "@/lib/crm-routing-registry";
-import { toCloudProgramme } from "@/lib/crm-routing-registry";
+
 import { programmeRoutingFingerprint } from "@/lib/programme-routing-identity";
 import { splitPdfRouteCities } from "@/lib/pdf-routing-review";
 
@@ -60,6 +60,28 @@ function isExactDayRoute(
     if(day.day < candidate.days) return Boolean(pdfStay) && pdfStay===masterStay;
     return !pdfStay && !masterStay;
   });
+}
+
+/**
+ * Pure transformation: importing this module must never create a Supabase
+ * client or invoke any network service during fixture/unit tests.
+ */
+export function savedProgrammeFromCloud(row: CloudRouting): SavedProgram {
+  const cityList = [row.start_city,row.end_city,
+    ...row.routing.flatMap((day) => [day.from_city || "", day.destination_city || "", day.overnight_city || ""])];
+  return {
+    id:row.programme_id,code:row.programme_code,name:row.programme_name,
+    nights:row.nights,days:row.days,
+    duration_label:row.nights + " Nights / " + row.days + " Days",
+    routing_summary:[row.start_city,...row.routing.flatMap((day) =>
+      day.to_cities?.length ? day.to_cities : [day.destination_city || ""]),row.end_city]
+      .filter((city,index,values)=>city && (index===0 || city!==values[index-1])).join(" → "),
+    routing:row.routing,cities:[...new Set(cityList.filter(Boolean))],
+    categories:[],departure_city:row.start_city,ending_city:row.end_city,
+    inclusions:[],exclusions:[],travel_modes:[],
+    source:"Manual",status:row.active ? "Active" : "Archived",
+    created_at:row.created_at,updated_at:row.updated_at,
+  };
 }
 
 /** Local Programme candidates are HINTS ONLY until checked against CRM Cloud. */
@@ -117,7 +139,7 @@ export function verifyPdfAgainstCloudProgrammes(
       !equals(row.programme_name,record.title) ||
       (record.code?.trim() && !equals(record.code,row.programme_code)) ||
       !isExactDayRoute(record,row)) continue;
-    const programme=toCloudProgramme(row);
+    const programme=savedProgrammeFromCloud(row);
     // Confirm actual saved routing content still agrees with the registry
     // checksum, not just the visible PDF route or its title.
     if(programmeRoutingFingerprint(programme)!==row.routing_fingerprint)continue;
