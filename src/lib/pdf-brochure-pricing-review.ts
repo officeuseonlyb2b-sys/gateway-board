@@ -4,7 +4,7 @@
  * and never substitutes guide/transport/supplier totals for a package price.
  */
 import type { ItineraryRecord } from "@/lib/itineraries-store";
-import type { BrochureScenario } from "@/lib/brochures-store";
+import type { BrochureScenario, BrochureVersion } from "@/lib/brochures-store";
 
 type RawPdfPrice = {
   category?: unknown;
@@ -111,5 +111,44 @@ export function preparePdfBrochurePricingReview(record: ItineraryRecord): PdfPri
     paxMax: Math.max(...scenarios.map((item) => item.pax)),
     hotelCategories: categories, transportOptions: vehicles,
     warnings: [...new Set(warnings)],
+  };
+}
+
+/** Build a reviewable IMMUTABLE pricing candidate. This is not persisted and
+ * cannot be used for Portal publication until the protected Edge Function
+ * verifies the original file, and a separate approver approves its snapshot. */
+export function createPdfBrochureReviewCandidate(
+  record: ItineraryRecord,
+  sha256: string,
+  reviewerName: string,
+): BrochureVersion {
+  if (!/^[a-f0-9]{64}$/.test(sha256)) throw new Error("Original PDF source SHA-256 is invalid.");
+  const prices = preparePdfBrochurePricingReview(record);
+  const at = new Date().toISOString();
+  if (!record.programmeCode.trim()) throw new Error("The saved Programme Code is required.");
+  return {
+    id: crypto.randomUUID(),
+    brochure_id: crypto.randomUUID(),
+    version: 1,
+    status: "Ready for Review",
+    source_kind: "Reviewed PDF",
+    source_quote_id: "pdf:sha256:" + sha256,
+    source_quote_hash: sha256,
+    programme_id: record.programmeId,
+    programme_code: record.programmeCode,
+    programme_name: record.programmeName || record.title,
+    name: record.title + " · Reviewed PDF Pricing",
+    days_nights: String(record.daysCount) + "D / " + String(record.nights) + "N",
+    pax_min: prices.paxMin,
+    pax_max: prices.paxMax,
+    validity_from: prices.validityFrom,
+    validity_till: prices.validityTill,
+    route_fingerprint: record.routingFingerprint,
+    scenarios: prices.scenarios,
+    validation_errors: [],
+    coverage_warnings: prices.warnings,
+    created_at: at,
+    updated_at: at,
+    created_by: reviewerName,
   };
 }
