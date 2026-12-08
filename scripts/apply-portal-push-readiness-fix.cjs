@@ -61,7 +61,7 @@ try {
     const display=extract(remoteRoute,"              {!publishReadiness.canPublish && (",
       "              {validation.length > 0 &&", "requirements display");
     const footer='<p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>';
-    code=insertAfter(code,footer,display.trimEnd()+"\n","Portal publishing status footer");
+    code=insertAfter(code,footer,"\n"+display.trimEnd()+"\n","Portal publishing status footer");
   }
   const bannerOld='<div className="md:col-span-6">\n                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><label className={labelClass + " mb-0"}>Package Banner Image *</label>';
   const bannerNew='<div id="portal-package-banner-panel" className="md:col-span-6">\n                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><label className={labelClass + " mb-0"}>Package Banner Image *</label>';
