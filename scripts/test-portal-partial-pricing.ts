@@ -32,8 +32,26 @@ const partialBrochure={...baseBrochure,scenarios:[{
 }]};
 assert.deepEqual(snapshotErrors(partialBrochure), []);
 const partialPayload=publicPayload({brochure:partialBrochure,itinerary,banner},{url:"https://example.com/banner.png",bucket:"public",path:"image",version:"1"});
-assert.equal(partialPayload.pricingAvailability.hotelCategories[0].available,true);
-assert.equal(partialPayload.pricingAvailability.hotelCategories[1].label,"Price Not Available");
+// Hotel categories are name-addressed, not position-addressed: the public
+// projection now includes Excellent Budget and 3 Star Deluxe as well.
+const categoryByName = (payload: typeof partialPayload, category: string) =>
+  payload.pricingAvailability.hotelCategories.find(item => item.category === category);
+assert.equal(categoryByName(partialPayload, "3 Star")?.available, true);
+assert.equal(categoryByName(partialPayload, "3 Star")?.label, "Price available after agent verification");
+for (const category of ["Excellent Budget", "3 Star Deluxe", "4 Star", "5 Star"]) {
+  assert.deepEqual(categoryByName(partialPayload, category), {
+    category, available: false, label: "Price Not Available",
+  });
+}
+// Never let a missing hotel category inherit another category's price.
+const deluxeBrochure = {
+  ...baseBrochure,
+  scenarios: [{...partialBrochure.scenarios[0], id: "rate-deluxe", hotel_category: "Option C · 3 Star Deluxe"}],
+};
+const deluxePayload = publicPayload({brochure:deluxeBrochure,itinerary,banner},
+  {url:"https://example.com/banner.png",bucket:"public",path:"image",version:"1"});
+assert.equal(categoryByName(deluxePayload, "3 Star Deluxe")?.available, true);
+assert.equal(categoryByName(deluxePayload, "3 Star")?.available, false);
 assert(!JSON.stringify(partialPayload).includes("18500"));
 assert(snapshotErrors({...partialBrochure,scenarios:[{...partialBrochure.scenarios[0],price_per_person:0}]}).length>0);
 assert(snapshotErrors({...partialBrochure,validation_errors:["invalid rate source"]}).length>0);
