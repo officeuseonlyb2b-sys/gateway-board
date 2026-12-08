@@ -39,7 +39,7 @@ import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures,
 import { useDrafts } from "@/lib/drafts-store";
 import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
 import { useAccessibleQueries } from "@/lib/crm/access";
-import { isCompletedItineraryCosting, isPortalBrochureCostingLink, itineraryFromCompletedCosting, matchingCompletedCostingBrochureVersion, matchingCompletedCostingProgramme } from "@/lib/itinerary-from-costing";
+import { isCompletedItineraryCosting, isPortalBrochureCostingLink, itineraryFromCompletedCosting, matchingCompletedCostingBrochureVersion, matchingCompletedCostingProgramme , isFinalizedBrochureRouting } from "@/lib/itinerary-from-costing";
 import { useDB } from "@/lib/mock-store";
 import { buildProgrammeRoutingRegistry, costedProgrammeChoices, type CostedProgrammeChoice } from "@/lib/brochure-routing-registry";
 import { programmeRoutingFingerprint, quoteMatchesProgrammeRouting } from "@/lib/programme-routing-identity";
@@ -108,7 +108,7 @@ function ItineraryMasterPage() {
     quotesFromQueries(crmQueries).forEach((quote) => merged.set(quote.id, quote));
     return [...merged.values()].sort((left, right) => right.saved_at.localeCompare(left.saved_at));
   }, [localQuotes, crmQueries]);
-  const completedCostings = useMemo(() => quotes.filter(isCompletedItineraryCosting), [quotes]);
+  const completedCostings = useMemo(() => quotes.filter(isFinalizedBrochureRouting), [quotes]);
   const brochures = useBrochures();
   const db = useDB();
   const user = useAuth();
