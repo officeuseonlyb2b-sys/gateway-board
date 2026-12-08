@@ -34,6 +34,11 @@ const base = {
   days, sourcePricing:[{sellingPrice: 25988,verified:false,publishingEligible:false}]
 } as unknown as ItineraryRecord;
 const created = reviewedPdfProgramme(base,"44444444-4444-4444-8444-444444444444","empind05");
+assert.deepEqual(created.programme.inclusions, [], "Missing inclusions should be empty");
+assert.deepEqual(created.programme.exclusions, [], "Missing exclusions should be empty");
+const populated = reviewedPdfProgramme({...base, inclusions:["Breakfast"], exclusions:["Flights"]},"55555555-5555-4555-8555-555555555555","EMPIND11");
+assert.deepEqual(populated.programme.inclusions, ["Breakfast"]);
+assert.deepEqual(populated.programme.exclusions, ["Flights"]);
 assert.equal(created.snapshot.startCity, "Indore");
 assert.equal(created.snapshot.endCity, "Indore");
 assert.equal(created.programme.routing[2].destination_city,"Mandu");
