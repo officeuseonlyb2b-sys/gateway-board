@@ -553,21 +553,38 @@ function ItineraryMasterPage() {
       if (existing) {
         if (!window.confirm("Exact saved Cloud Programme " + existing.programme_code + " matches these reviewed days. Link this existing Programme rather than creating a duplicate?")) return;
         const programme = toCloudProgramme(existing);
+        if (existing.days !== draft.snapshot.daysCount || existing.nights !== draft.snapshot.nights ||
+            existing.start_city.trim().toLowerCase() !== draft.snapshot.startCity.toLowerCase() ||
+            existing.end_city.trim().toLowerCase() !== draft.snapshot.endCity.toLowerCase()) {
+          throw new Error("An existing Cloud routing has the same day fingerprint but conflicting duration or start/end city. Review the original saved routing before linking.");
+        }
+        // Persist the verified existing Programme as an explicit local routing
+        // reference. It remains visible after page reload without duplicating it.
         const next: ItineraryRecord = {
           ...record,
           programmeId: programme.id,
           programmeCode: programme.code,
           programmeName: programme.name,
           routingFingerprint: existing.routing_fingerprint,
+          routingSnapshot: {
+            ...draft.snapshot,
+            programmeId: programme.id,
+            programmeCode: programme.code,
+            programmeName: programme.name,
+            routingFingerprint: existing.routing_fingerprint,
+            routing: existing.routing,
+            savedAt: existing.updated_at,
+          },
           startCity: draft.snapshot.startCity,
           endCity: draft.snapshot.endCity,
           cloudSyncStatus: "Cloud Synced",
           cloudSyncedAt: existing.updated_at,
-          status: "Draft",
+          cloudActive: true,
+          status: "Routing Saved",
           updatedAt: new Date().toISOString(),
           updatedBy: actor,
         };
-        await saveItinerary(next);
+        await saveItinerary(next, { replaceRoutingSnapshot: true });
         setRecord(next);
         setHasSelection(true);
         setRecords((items) => [next, ...items.filter((item) => item.id !== next.id)]);
