@@ -146,6 +146,8 @@ export function savedBrochureCostingEligibility(
     !/hotel.*(?:rate|price).*(?:missing|not configured|not selected|unavailable|validity)|(?:missing|unavailable|not configured).*(?:hotel|accommodation|rate|pricing)|(?:rate|pricing).*coverage|no valid.*pricing scenario/i.test(warning));
   if (quote.costing_complete !== true && nonCoverageWarnings.length)
     reasons.push("Unresolved non-pricing costing validations");
+  if (quote.costing_complete !== true && !["Generated", "Sent", "Accepted"].includes(quote.status))
+    reasons.push("Partial-price publication requires a finalised source quotation, not an in-progress draft");
   if (
     !source?.validity_from ||
     !source?.validity_till ||
