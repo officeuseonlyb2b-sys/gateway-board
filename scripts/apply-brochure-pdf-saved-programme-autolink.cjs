@@ -51,6 +51,9 @@ try {
       '\nimport { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints, findBrochureCostingSourceHints } from "@/lib/pdf-existing-programme-match";',
       "PDF matcher import");
   }
+  if(!text.includes("  hasCompleteSavedRouting,"))
+    text=insertAfter(text,"  findImportDuplicate,\n",
+      "  hasCompleteSavedRouting,\n","Itinerary Master routing guard import");
   if(!text.includes("  const [pdfProgrammeVerification, setPdfProgrammeVerification]")){
     const state=between(source,"  const [pdfProgrammeVerification, setPdfProgrammeVerification]",
       "  const [savingPdfRouting, setSavingPdfRouting]","PDF verification state");
