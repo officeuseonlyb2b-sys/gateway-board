@@ -26,6 +26,15 @@ export function isCompletedItineraryCosting(quote: SavedQuote): boolean {
     quote.draft_snapshot.routing.some((day) => day.day > 0 && !day.is_day_zero);
 }
 
+/** Partial-price Brochures still require a finalised, immutable source quote and real saved routing. */
+export function isFinalizedBrochureRouting(quote: SavedQuote): boolean {
+  return (quote.costing_complete === true || ["Generated", "Sent", "Accepted"].includes(quote.status)) &&
+    quote.status !== "Void" && quote.status !== "Superseded" &&
+    quote.draft_snapshot?.query_type === "Brochure" &&
+    Array.isArray(quote.draft_snapshot?.routing) &&
+    quote.draft_snapshot.routing.some(day => day.day > 0 && !day.is_day_zero);
+}
+
 /** Portal publication is exclusively for an exact, completed Brochure costing. */
 export function isPortalBrochureCostingLink(
   record: ItineraryRecord,
@@ -34,8 +43,7 @@ export function isPortalBrochureCostingLink(
 ): boolean {
   return Boolean(
     quote && version &&
-    isCompletedItineraryCosting(quote) &&
-    quote.draft_snapshot?.query_type === "Brochure" &&
+    isFinalizedBrochureRouting(quote) &&
     quote.brochure_source?.programme_id &&
     quote.brochure_source.programme_id === record.programmeId &&
     record.costingQuoteId === quote.id &&
@@ -96,8 +104,8 @@ export function itineraryFromCompletedCosting(
   programme?: SavedProgram,
   brochureVersion?: BrochureVersion,
 ): ItineraryRecord {
-  if (!isCompletedItineraryCosting(quote) || !quote.draft_snapshot)
-    throw new Error("Select a completed costing that contains its saved day-by-day routing.");
+  if (!isFinalizedBrochureRouting(quote) || !quote.draft_snapshot)
+    throw new Error("Select a finalised Brochure costing with verified saved routing; incomplete drafts cannot be published.");
 
   const draft = quote.draft_snapshot;
   const cityName = (value?: string | null) => {
