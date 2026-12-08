@@ -56,6 +56,12 @@ function alterPage(local, next) {
   ];
   if (!result.includes(newImports[0]))
     result=replaceOnce(result,enrichment,enrichment+"\n"+newImports.join("\n"),"Itinerary routing imports");
+  const oldRefresh='    const refresh = () => listExplicitlySavedRoutingProgrammes()\n      .then((items) => active && setProgrammes(items))\n      .catch((error: unknown) => active && toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings."));';
+  const freshStart='    const refresh = async () => {';
+  const freshEnd='    void refresh();';
+  const newRefresh=extract(next,freshStart,freshEnd,"Cloud routing registry reader");
+  if (!result.includes(freshStart))
+    result=replaceOnce(result,oldRefresh,newRefresh.trimEnd(),"Itinerary Master Cloud list refresh");
   const state='  const [pdfLoading, setPdfLoading] = useState(false);';
   const newState='  const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");\n  const [savingPdfRouting, setSavingPdfRouting] = useState(false);';
   if (!result.includes('const [pdfProgrammeCode, setPdfProgrammeCode]'))
