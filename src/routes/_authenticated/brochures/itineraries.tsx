@@ -48,6 +48,7 @@ import { buildProgrammeRoutingRegistry, costedProgrammeChoices, type CostedProgr
 import { programmeRoutingFingerprint, quoteMatchesProgrammeRouting } from "@/lib/programme-routing-identity";
 import {
   findImportDuplicate,
+  hasCompleteSavedRouting,
   bannerFileValidation,
   getItineraryBanner,
   hydrateItineraryFromProgramme,
@@ -696,8 +697,36 @@ function ItineraryMasterPage() {
         item.id !== record.id &&
         (item.programmeId === saved.id ||
          (item.code?.trim().toUpperCase() === saved.code.toUpperCase() && item.routingSnapshot)));
-      if (existingItinerary)
-        throw new Error("An existing local Itinerary Master record owns this Programme. Sync that original routing from Itinerary Master first; no duplicate was created.");
+      if (existingItinerary) {
+        // This Programme already has a local Itinerary Master owner. Sync the
+        // ORIGINAL saved routing instead of duplicating it on this PDF draft.
+        if (!hasCompleteSavedRouting(existingItinerary) ||
+            existingItinerary.programmeId !== saved.id ||
+            existingItinerary.routingFingerprint !== fingerprint ||
+            existingItinerary.programmeCode !== saved.code)
+          throw new Error("A local Itinerary Master record uses this Programme identity but its stored route differs. Reconcile the original; no overwrite was made.");
+        const cloudRow = await syncRoutingToCloud(existingItinerary);
+        if (!cloudRow.active || cloudRow.deleted_at ||
+            cloudRow.programme_id !== saved.id ||
+            cloudRow.programme_code !== saved.code.toUpperCase() ||
+            cloudRow.routing_fingerprint !== fingerprint)
+          throw new Error("CRM Cloud did not confirm the original saved Programme identity.");
+        const stored = {
+          ...existingItinerary,
+          cloudSyncStatus: "Cloud Synced" as const,
+          cloudSyncedAt: cloudRow.updated_at,
+          cloudActive: true,
+        };
+        await saveItinerary(stored, { replaceRoutingSnapshot: true });
+        setRecords((items) => items.map((item) => item.id === stored.id ? stored : item));
+        const verifiedDraft = await autoVerifyPdfProgramme(record);
+        if (!verifiedDraft.programmeId)
+          throw new Error("Original routing synced but this PDF requires manual Programme name/route verification.");
+        setRecord(verifiedDraft);
+        setProgrammeSearch("");
+        toast.success("Original saved Itinerary Master Programme linked after verified Cloud sync. No duplicate Programme was created.");
+        return;
+      }
       const now = new Date().toISOString();
       const next: ItineraryRecord = {
         ...record,
