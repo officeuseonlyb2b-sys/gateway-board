@@ -44,11 +44,11 @@ try {
   const savedProgrammeImport='import type { SavedProgram } from "@/lib/wizard/agents-store";';
   if(!text.includes('import { getPrograms } from "@/lib/wizard/agents-store";')){
     text=insertAfter(text,savedProgrammeImport,
-      '\nimport { getPrograms } from "@/lib/wizard/agents-store";\nimport { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "@/lib/pdf-existing-programme-match";',
+      '\nimport { getPrograms } from "@/lib/wizard/agents-store";\nimport { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints, findBrochureCostingSourceHints } from "@/lib/pdf-existing-programme-match";',
       "SavedProgram type import");
   } else if(!text.includes('from "@/lib/pdf-existing-programme-match"')){
     text=insertAfter(text,savedProgrammeImport,
-      '\nimport { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "@/lib/pdf-existing-programme-match";',
+      '\nimport { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints, findBrochureCostingSourceHints } from "@/lib/pdf-existing-programme-match";',
       "PDF matcher import");
   }
   if(!text.includes("  const [pdfProgrammeVerification, setPdfProgrammeVerification]")){
