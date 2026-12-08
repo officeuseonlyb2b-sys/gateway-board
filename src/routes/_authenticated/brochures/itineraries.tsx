@@ -447,7 +447,7 @@ function ItineraryMasterPage() {
         ? document.querySelector<HTMLInputElement>('input[placeholder="e.g. EXBHP03"]')
         : !record.overview.trim()
           ? document.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Write the package introduction"]')
-          : document.querySelector<HTMLElement>('[aria-label="Package Banner Image"]'),
+          : document.getElementById("portal-package-banner-panel"),
       pricing: () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
         .find((button) => button.textContent?.includes("Save PDF Brochure Pricing for Independent Approval")),
       approval: () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
@@ -1295,7 +1295,7 @@ function ItineraryMasterPage() {
               <Field className="md:col-span-6" label={`Route / Circuit *${record.fieldSources?.route === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.route} onChange={(event) => update("route", event.target.value)} placeholder="City → Destination → City" /></Field>
               <Field className="md:col-span-6" label={`Overview * · ${record.fieldSources?.overview || "Manual"}`}><Textarea className="min-h-21.5 resize-y bg-white text-sm leading-5" value={record.overview} onChange={(event) => update("overview", event.target.value)} placeholder="Write the package introduction shown on the portal. This remains separate from Programme details." /></Field>
 
-              <div className="md:col-span-6">
+              <div id="portal-package-banner-panel" className="md:col-span-6">
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><label className={labelClass + " mb-0"}>Package Banner Image *</label><span className="text-[10px] text-slate-500">One primary banner · JPG, PNG or WebP · Max 5 MB · Recommended 1920 × 600</span></div>
                 <div className="grid gap-3 rounded-lg border bg-slate-50 p-2 sm:grid-cols-[minmax(0,1fr)_170px] sm:p-3">
                   <div className="flex min-h-28 items-center justify-center overflow-hidden rounded-md border bg-white sm:aspect-16/5 sm:max-h-47.5">{bannerUrl ? <img src={bannerUrl} alt="Package banner preview" className="h-full max-h-47.5 w-full object-cover" /> : <div className="text-center text-slate-400"><ImagePlus className="mx-auto mb-2 h-7 w-7" /><p className="text-xs">Upload one landscape package banner</p></div>}</div>
