@@ -60,7 +60,7 @@ export function isCompactMatrixBrochurePdf(fragments: readonly PdfQuoteFragment[
   // Equivalent three-page exports can omit the exact Matrix caption.
   // In that case, also require a Land Services table on page one so we do
   // not misclassify a legacy quotation with the same hotel-mode subtitle.
-  const numPages = Math.max(0, ...fragments.map((item) => item.page));
+  const numPages = fragments.reduce((maximum, item) => Math.max(maximum, item.page), 0);
   const landHead = pageOne
     .filter((f) => f.x >= 20 && f.x < 230 && f.y >= 350 && f.y < 393)
     .sort((a, b) => a.y - b.y || a.x - b.x)
