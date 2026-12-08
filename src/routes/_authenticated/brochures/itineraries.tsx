@@ -68,6 +68,7 @@ import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
 import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
 import { publishedPortalDestination } from "@/lib/portal-destination";
+import { portalPublishReadiness } from "@/lib/portal-push-readiness";
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
@@ -145,6 +146,7 @@ function ItineraryMasterPage() {
   const [replaceImportFields, setReplaceImportFields] = useState<ImportContentField[]>([]);
   const [copyCode, setCopyCode] = useState("");
   const [portalPreview, setPortalPreview] = useState(false);
+  const [showPortalReadiness, setShowPortalReadiness] = useState(false);
   const [publishingPortal, setPublishingPortal] = useState(false);
   const [submittingSnapshot, setSubmittingSnapshot] = useState(false);
   const [verificationMethod, setVerificationMethod] = useState("");
@@ -340,6 +342,15 @@ function ItineraryMasterPage() {
     : { available: false, reason: "PRICE_ON_REQUEST" };
   const latestImport = records.filter((item) => item.importIdentity && item.importedAt).sort((a, b) => (b.importedAt || "").localeCompare(a.importedAt || ""))[0];
   const validation = itineraryValidation(record, programmes);
+  const publishReadiness = portalPublishReadiness({
+    hasProgramme: Boolean(record.programmeId && selectedProgramme),
+    itineraryValidation: validation,
+    hasPricingVersion: Boolean(linkedPricingVersion),
+    pricingStatus: linkedPricingVersion?.status,
+    pricingValidationErrors: linkedPricingVersion?.validation_errors || [],
+    pricingEligible: portalBrochureEligible,
+    snapshotStatus: record.portalSnapshot?.status,
+  });
   const linkedPricingCoverage = linkedPricingVersion ? brochurePricingCoverage(linkedPricingVersion) : undefined;
   const publishedPricingVersion = [...exactPublishedPricingVersions].sort((a, b) => b.version - a.version)[0];
   const autoCoverage = [
@@ -421,6 +432,41 @@ function ItineraryMasterPage() {
       toast.error(error instanceof Error ? error.message : "Could not save itinerary draft.");
       return false;
     }
+  };
+  const navigateToPublishRequirement = (key: "programme" | "itinerary" | "pricing" | "approval") => {
+    // Directly guide operators to the relevant edit step, not an inert button.
+    if (key === "itinerary" && !record.banner && record.code.trim() &&
+        record.overview.trim() && record.title.trim()) {
+      bannerInput.current?.click();
+      return;
+    }
+    const controls = {
+      programme: () => document.querySelector<HTMLInputElement>('input[placeholder="e.g. EMPIND05"]') ||
+        document.querySelector<HTMLSelectElement>('select[aria-label="Select canonical Programme"]'),
+      itinerary: () => !record.code.trim()
+        ? document.querySelector<HTMLInputElement>('input[placeholder="e.g. EXBHP03"]')
+        : !record.overview.trim()
+          ? document.querySelector<HTMLTextAreaElement>('textarea[placeholder^="Write the package introduction"]')
+          : document.getElementById("portal-package-banner-panel"),
+      pricing: () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .find((button) => button.textContent?.includes("Save PDF Brochure Pricing for Independent Approval")),
+      approval: () => Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+        .find((button) => button.textContent?.includes("Submit Brochure Pricing for Approval")),
+    };
+    requestAnimationFrame(() => {
+      const element = controls[key]() || editorRef.current;
+      element?.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ||
+          element instanceof HTMLSelectElement) element.focus({ preventScroll: true });
+    });
+  };
+  const clickPushToPortal = () => {
+    if (publishReadiness.canPublish) {
+      void pushToPortal();
+      return;
+    }
+    setShowPortalReadiness(true);
+    toast.error(\`Portal Push needs \${publishReadiness.blockedCount} pending step(s). See the checklist below.\`);
   };
   const pushToPortal = async () => {
     if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
@@ -1249,7 +1295,7 @@ function ItineraryMasterPage() {
               <Field className="md:col-span-6" label={`Route / Circuit *${record.fieldSources?.route === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.route} onChange={(event) => update("route", event.target.value)} placeholder="City → Destination → City" /></Field>
               <Field className="md:col-span-6" label={`Overview * · ${record.fieldSources?.overview || "Manual"}`}><Textarea className="min-h-21.5 resize-y bg-white text-sm leading-5" value={record.overview} onChange={(event) => update("overview", event.target.value)} placeholder="Write the package introduction shown on the portal. This remains separate from Programme details." /></Field>
 
-              <div className="md:col-span-6">
+              <div id="portal-package-banner-panel" className="md:col-span-6">
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2"><label className={labelClass + " mb-0"}>Package Banner Image *</label><span className="text-[10px] text-slate-500">One primary banner · JPG, PNG or WebP · Max 5 MB · Recommended 1920 × 600</span></div>
                 <div className="grid gap-3 rounded-lg border bg-slate-50 p-2 sm:grid-cols-[minmax(0,1fr)_170px] sm:p-3">
                   <div className="flex min-h-28 items-center justify-center overflow-hidden rounded-md border bg-white sm:aspect-16/5 sm:max-h-47.5">{bannerUrl ? <img src={bannerUrl} alt="Package banner preview" className="h-full max-h-47.5 w-full object-cover" /> : <div className="text-center text-slate-400"><ImagePlus className="mx-auto mb-2 h-7 w-7" /><p className="text-xs">Upload one landscape package banner</p></div>}</div>
@@ -1361,8 +1407,35 @@ function ItineraryMasterPage() {
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
             <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
+              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal} title={publishReadiness.canPublish ? "Publish the approved package to Portal" : "Click to see missing Programme, content, Brochure pricing and approval requirements"} onClick={clickPushToPortal}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
               <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
+              {!publishReadiness.canPublish && (
+                <p className="text-center text-[10px] font-medium text-amber-800" role="status">
+                  {publishReadiness.blockedCount} required step(s) pending. Click Push to Portal to view what to complete.
+                </p>
+              )}
+              {showPortalReadiness && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs" role="region" aria-label="Portal publishing requirements">
+                  <p className="font-bold text-amber-950">
+                    {publishReadiness.canPublish ? "Ready for Portal publishing" : "Not frozen — publication requirements are incomplete"}
+                  </p>
+                  <p className="mt-1 text-amber-900">PDF prices are imported for review, not automatically approved for public sale.</p>
+                  <div className="mt-2 space-y-2">
+                    {publishReadiness.stages.map((stage) => (
+                      <div key={stage.key} className="rounded border border-amber-200 bg-white p-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <strong className={stage.complete ? "text-emerald-700" : "text-amber-950"}>
+                            {stage.complete ? "✓ " : "○ "}{stage.title}
+                          </strong>
+                          {!stage.complete && <button type="button" className="shrink-0 font-semibold text-primary underline"
+                            onClick={() => navigateToPublishRequirement(stage.key)}>Go to step</button>}
+                        </div>
+                        <p className="mt-1 text-slate-600">{stage.explanation}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {validation.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900"><strong>Publish validation</strong><ul className="mt-1 list-disc pl-4">{validation.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               <button type="button" onClick={() => setPortalPreview((value) => !value)} className="w-full text-[10px] text-primary underline">{portalPreview ? "Hide" : "Preview"} publishable package payload</button>
               {portalPreview && <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(buildPayload(record), null, 2)}</pre>}
