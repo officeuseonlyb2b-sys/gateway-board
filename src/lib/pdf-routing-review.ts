@@ -112,8 +112,8 @@ export function reviewedPdfProgramme(
     categories: [],
     departure_city: startCity,
     ending_city: endCity,
-    inclusions: [...record.inclusions],
-    exclusions: [...record.exclusions],
+    inclusions: Array.isArray(record.inclusions) ? [...record.inclusions] : [],
+    exclusions: Array.isArray(record.exclusions) ? [...record.exclusions] : [],
     source: "Manual",
     status: "Active",
   };
