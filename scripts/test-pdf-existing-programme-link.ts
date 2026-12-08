@@ -67,6 +67,6 @@ const matchingQuote={
 } as SavedQuote;
 assert.equal(verifyPdfAgainstCloudProgrammes(numbered,[route],[matchingQuote]).status,"matched");
 const localMatches=findUnverifiedPdfProgrammeHints(pdf,[savedProgrammeFromCloud(route)]);
-assert.deepEqual(localMatches,[{code:"EMPMAH02",name:"Mahakaal Darshan"}]);
+assert.deepEqual(localMatches,[{id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan"}]);
 assert.equal(findUnverifiedPdfProgrammeHints(pdf,[{...savedProgrammeFromCloud(route),status:"Archived"}]).length,0);
 console.log("PASS: PDF links only the exact unique active saved Cloud Programme; route/name/overnight/duration/quote hash conflicts and ambiguities blocked; price reference unchanged.");
