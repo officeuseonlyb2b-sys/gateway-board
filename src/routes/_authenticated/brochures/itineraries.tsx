@@ -65,7 +65,7 @@ import {
 } from "@/lib/itineraries-store";
 import type { SavedProgram } from "@/lib/wizard/agents-store";
 import { getPrograms } from "@/lib/wizard/agents-store";
-import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "@/lib/pdf-existing-programme-match";
+import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints, findBrochureCostingSourceHints } from "@/lib/pdf-existing-programme-match";
 import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
 import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
@@ -137,7 +137,7 @@ function ItineraryMasterPage() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");
   const [pdfProgrammeVerification, setPdfProgrammeVerification] = useState<{
-    status: "matched" | "ambiguous" | "not-found" | "local-hint" | "cloud-unavailable";
+    status: "matched" | "ambiguous" | "not-found" | "local-hint" | "brochure-source-hint" | "cloud-unavailable";
     explanation: string;
     programmeCode?: string;
     programmeName?: string;
@@ -554,6 +554,7 @@ function ItineraryMasterPage() {
    * A local Brochure Programme is a hint only, never a trusted Cloud link.
    */
   const autoVerifyPdfProgramme = async (imported: ItineraryRecord): Promise<ItineraryRecord> => {
+    let cloudIssue = "";
     try {
       const cloud = await listCloudRoutings();
       const result = verifyPdfAgainstCloudProgrammes(imported, cloud, quotes);
@@ -592,30 +593,53 @@ function ItineraryMasterPage() {
         });
         return imported;
       }
-      const hints = findUnverifiedPdfProgrammeHints(imported, getPrograms(), quotes);
-      if (hints.length === 1) {
-        setPdfProgrammeVerification({
-          status: "local-hint",
-          explanation: "A locally saved Brochure Programme matches the name and every day-wise route, but it is not yet verified in the CRM Cloud registry. Sync the original Programme before publishing.",
-          programmeCode: hints[0].code, programmeName: hints[0].name,
-          localProgrammeId: hints[0].id,
-        });
-      } else {
-        setPdfProgrammeVerification({
-          status: "not-found",
-          explanation: result.explanation +
-            (hints.length > 1 ? " Multiple local Programmes share this route: " +
-              hints.map((item) => item.code).join(", ") + "." : ""),
-        });
-      }
+      cloudIssue = result.explanation;
     } catch (error) {
-      setPdfProgrammeVerification({
-        status: "cloud-unavailable",
-        explanation: "CRM Cloud Programme lookup failed: " +
-          (error instanceof Error ? error.message : "Unknown registry error") +
-          ". PDF data is still available as a draft; no Programme identity was assumed.",
-      });
+      cloudIssue = "CRM Cloud lookup failed: " +
+        (error instanceof Error ? error.message : "Unknown registry error") + ".";
     }
+    // Recover the actual Programme Code/Name from the saved Brochure master,
+    // or the matching Brochure Costing quotation/draft. This is information
+    // retrieval, NOT an authoritative Programme link or price approval.
+    const localHints = findUnverifiedPdfProgrammeHints(imported, getPrograms(), quotes);
+    const brochureHints = findBrochureCostingSourceHints(imported, quotes, costingDrafts, db.cities);
+    const codes = [...new Set([
+      ...localHints.map((item) => item.code.toUpperCase()),
+      ...brochureHints.map((item) => item.code.toUpperCase()),
+    ])];
+    if (codes.length === 1) {
+      const code = codes[0];
+      const local = localHints.find((item) => item.code.toUpperCase() === code);
+      const brochure = brochureHints.find((item) => item.code.toUpperCase() === code);
+      const name = local?.name || brochure?.name || imported.title;
+      setPdfProgrammeVerification({
+        status: local ? "local-hint" : "brochure-source-hint",
+        explanation: (local
+          ? "Verified against the existing local Programme Master and day-wise saved route. "
+          : "Recovered from an exact matching " + (brochure?.origin || "Brochure Costing") + ". ") +
+          "Code/name are filled from CRM source; the Programme is NOT Cloud verified yet. " +
+          (local
+            ? "Use Verify & Sync Existing Brochure Programme (authorised Super Admin only). "
+            : "Save/sync the original Programme in Itinerary Master before publishing. ") +
+          cloudIssue,
+        programmeCode: code, programmeName: name,
+        localProgrammeId: local?.id,
+      });
+      return {
+        ...imported, code, programmeName: name, programmeCode: code,
+        // No canonical programmeId or fingerprint without Cloud readback.
+        programmeId: "", routingFingerprint: undefined, cloudSyncStatus: undefined,
+        fieldSources: { ...imported.fieldSources, code: "Manual" },
+      };
+    }
+    setPdfProgrammeVerification({
+      status: codes.length > 1 ? "ambiguous" : cloudIssue.startsWith("CRM Cloud lookup failed:")
+        ? "cloud-unavailable" : "not-found",
+      explanation: codes.length > 1
+        ? "Different saved Brochure Programme codes match the PDF routing. Review the original source; no code was selected automatically."
+        : cloudIssue,
+      candidateCodes: codes.length > 1 ? codes : undefined,
+    });
     return imported;
   };
   const retryPdfProgrammeVerification = async () => {
@@ -1377,7 +1401,9 @@ function ItineraryMasterPage() {
                        ? "Existing Brochure Programme verified from CRM Cloud"
                        : pdfProgrammeVerification.status === "local-hint"
                          ? "Saved Brochure Programme found locally — Cloud verification needed"
-                         : "Brochure Programme requires verification"}</strong>
+                         : pdfProgrammeVerification.status === "brochure-source-hint"
+                           ? "Programme Code recovered from Brochure Costing — verify Cloud source"
+                           : "Brochure Programme requires verification"}</strong>
                      {pdfProgrammeVerification.programmeCode && (
                        <p className="mt-1 font-semibold">{pdfProgrammeVerification.programmeCode} · {pdfProgrammeVerification.programmeName}</p>
                      )}
