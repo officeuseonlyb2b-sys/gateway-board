@@ -56,7 +56,6 @@ export function parseCompactMatrixBrochurePdf(
   if (!isCompactMatrixBrochurePdf(fragments))
     throw new Error("Not a recognized Commercial Package Matrix Brochure PDF.");
   const allLines = lines(fragments);
-  const pageOne = fragments.filter((f) => f.page === 1);
   const wholeText = allLines.map((line) => line.text).join(" ");
   const programme = cell(fragments, 1, 288, 422, 76, 3.2)
     .replace(/^PROGRAMME\s*/i, "").trim();
@@ -102,7 +101,7 @@ export function parseCompactMatrixBrochurePdf(
     }).filter(Boolean);
     hotelsByDay.set(day, hotels);
   }
-  const days: ItineraryDay[] = dayLabels.map((label, index) => {
+  const days: ItineraryDay[] = dayLabels.map((label) => {
     const day = Number(label.text);
     const route = cell(fragments, 1, 73, 146, label.y, 3.3).replace(/\s*→\s*/g, " → ");
     const city = cell(fragments, 1, 146, 188, label.y, 3.3);
