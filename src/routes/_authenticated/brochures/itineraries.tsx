@@ -35,9 +35,10 @@ import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
 import { exactSavedBrochuresForPdf, reviewedPdfProgramme } from "@/lib/pdf-routing-review";
+import { createPdfBrochureReviewCandidate, preparePdfBrochurePricingReview } from "@/lib/pdf-brochure-pricing-review";
 import { listCloudRoutings, syncRoutingToCloud, toCloudProgramme } from "@/lib/crm-routing-registry";
 import type { SavedQuote } from "@/lib/quotes-store";
-import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
+import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing, saveServerConfirmedPdfBrochureVersion } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
 import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
 import { useAccessibleQueries } from "@/lib/crm/access";
@@ -65,7 +66,7 @@ import {
 import type { SavedProgram } from "@/lib/wizard/agents-store";
 import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
-import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
+import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
@@ -132,6 +133,9 @@ function ItineraryMasterPage() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");
   const [savingPdfRouting, setSavingPdfRouting] = useState(false);
+  const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
+  const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
+  const [pdfPricingSubmitting, setPdfPricingSubmitting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -301,6 +305,10 @@ function ItineraryMasterPage() {
     (linkedPricingVersion ? quotes.find((quote) => quote.id === linkedPricingVersion.source_quote_id) : undefined);
   const portalBrochureEligible = isPortalBrochureCostingLink(record, selectedQuote, linkedPricingVersion);
   const pdfSavedBrochureMatches = useMemo(() => exactSavedBrochuresForPdf(record, selectedProgramme, quotes, brochures, db.cities), [record, selectedProgramme, quotes, brochures, db.cities]);
+  const pdfPriceReview = useMemo(() => {
+    try { return record.sourcePricing?.length && record.programmeId ? preparePdfBrochurePricingReview(record) : undefined; }
+    catch { return undefined; }
+  }, [record]);
   const publishedPricingVersions = brochures.filter(
     (version) => version.status !== "Draft" && version.programme_id === record.programmeId &&
       (!record.routingFingerprint || !version.route_fingerprint || version.route_fingerprint === record.routingFingerprint),
@@ -362,6 +370,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPdfProgrammeCode("");
     setTab("plan");
     setPortalPreview(false);
@@ -373,6 +383,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -515,6 +527,8 @@ function ItineraryMasterPage() {
       setProgrammeSearch("");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      setPdfSourceFile(file);
+      setPdfPricingReviewed(false);
       setPdfProgrammeCode("");
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -562,6 +576,7 @@ function ItineraryMasterPage() {
         // reference. It remains visible after page reload without duplicating it.
         const next: ItineraryRecord = {
           ...record,
+          code: record.code.trim() || programme.code,
           programmeId: programme.id,
           programmeCode: programme.code,
           programmeName: programme.name,
@@ -598,6 +613,7 @@ function ItineraryMasterPage() {
       if (!window.confirm("Save the reviewed " + draft.snapshot.daysCount + "-day PDF routing as a NEW Programme " + code + " in Itinerary Master and sync it to CRM Cloud? This does not approve any PDF prices.")) return;
       const next: ItineraryRecord = {
         ...record,
+        code: record.code.trim() || draft.programme.code,
         programmeId: draft.programme.id,
         programmeCode: draft.programme.code,
         programmeName: draft.programme.name,
@@ -643,6 +659,71 @@ function ItineraryMasterPage() {
       toast.error(error instanceof Error ? error.message : "Could not save the PDF Programme.");
     } finally {
       setSavingPdfRouting(false);
+    }
+  };
+
+  /** Convert original PDF pricing into a server-authored Ready for Review
+   * Brochure version. This never grants independent approval or publication. */
+  const submitPdfBrochurePricing = async () => {
+    if (pdfPricingSubmitting) return;
+    if (!pdfSourceFile) {
+      toast.error("Re-upload the original Brochure PDF in Step 1 before submitting its pricing for review.");
+      return;
+    }
+    if (!pdfPricingReviewed) {
+      toast.error("Please inspect the PDF prices and confirm review before creating a Brochure snapshot.");
+      return;
+    }
+    setPdfPricingSubmitting(true);
+    try {
+      const bytes = await pdfSourceFile.arrayBuffer();
+      const fresh = await parseBrochureCostingPdf(bytes.slice(0), pdfSourceFile.name);
+      if (fresh.data.title?.trim() !== record.title.trim() ||
+          fresh.data.nights !== record.nights ||
+          fresh.data.daysCount !== record.daysCount ||
+          fresh.data.days?.map((d) => d.route).join("|") !== record.days.map((d) => d.route).join("|"))
+        throw new Error("The selected original PDF does not match this saved Programme routing and duration.");
+      // A reviewed source document must contain the EXACT package prices that
+      // were imported and shown to the operator. A different document, even
+      // with the same programme name, must never authenticate these prices.
+      const packagePriceIdentity = (rows: unknown[] = []) => rows
+        .filter((raw): raw is {category:string;item:string;priceBasis:string;sellingPrice:number} =>
+          !!raw && typeof raw === "object" && "category" in raw && (raw as {category:unknown}).category === "Package")
+        .map((item) => [item.item, item.priceBasis, item.sellingPrice].join("|"))
+        .sort().join("\n");
+      if (packagePriceIdentity(fresh.data.sourcePricing || []) !== packagePriceIdentity(record.sourcePricing || []))
+        throw new Error("Original PDF package prices differ from this imported review. Re-import the correct PDF and review all selling amounts.");
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, "0")).join("");
+      const brochure = createPdfBrochureReviewCandidate(record, sha, actor);
+      const server = await persistReviewedPdfBrochureVersion(brochure, pdfSourceFile);
+      await saveServerConfirmedPdfBrochureVersion(brochure);
+      const next: ItineraryRecord = {
+        ...record,
+        code: record.code.trim() || record.programmeCode,
+        costingQuoteId: brochure.source_quote_id,
+        sourcePdfSha256: server.sourceSha256,
+        brochureId: brochure.brochure_id,
+        brochureVersionId: brochure.id,
+        pricingValidity: { from: brochure.validity_from, till: brochure.validity_till },
+        pricingCoverage: {
+          readiness: brochurePricingCoverage(brochure).readiness,
+          warnings: [...(brochure.coverage_warnings || [])],
+        },
+        portalSnapshot: undefined,
+        portalPublication: undefined,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor,
+      };
+      await saveItinerary(next);
+      setRecord(next);
+      setHasSelection(true);
+      setRecords((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+      toast.success("Original PDF and exact package prices saved for independent review. Submit the authoritative pricing snapshot next.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "PDF Brochure pricing review could not be confirmed by the server.");
+    } finally {
+      setPdfPricingSubmitting(false);
     }
   };
 
@@ -1115,7 +1196,34 @@ function ItineraryMasterPage() {
                       ))}
                     </div>
                   ) : (
-                    <p className="mt-1">No exact finalized Brochure Costing matches this PDF query and saved Programme route. The imported service prices are not a complete approved package rate. Complete/verify the CRM Brochure Costing separately; the itinerary remains saveable.</p>
+                    <div className="mt-2 space-y-2 rounded border border-amber-200 bg-white p-3">
+                      <strong className="text-slate-900">Review PDF Package Pricing & Original Document</strong>
+                      {pdfPriceReview ? (
+                        <>
+                          <p>{pdfPriceReview.scenarios.length} positive final per-person package prices identified · {pdfPriceReview.hotelCategories.length} hotel options · {pdfPriceReview.transportOptions.length} vehicle types · {pdfPriceReview.paxMin}–{pdfPriceReview.paxMax} pax · {pdfPriceReview.validityFrom} to {pdfPriceReview.validityTill}.</p>
+                          {pdfPriceReview.warnings.length > 0 && (
+                            <p className="text-amber-800">{pdfPriceReview.warnings.length} coverage/duplicate notices. Missing combinations stay Price Not Available; inspect the source PDF.</p>
+                          )}
+                          <label className="block text-xs font-semibold">Original CRM Brochure PDF (private evidence)
+                            <input type="file" accept=".pdf,application/pdf" className="mt-1 block w-full text-xs"
+                              onChange={(event) => { setPdfSourceFile(event.target.files?.[0] || null); setPdfPricingReviewed(false); }} />
+                          </label>
+                          <p className="text-slate-600">{pdfSourceFile ? "Selected: " + pdfSourceFile.name : "Re-select the exact PDF used for importing this itinerary. The source is hashed and retained privately for the independent approver."}</p>
+                          <label className="flex items-start gap-2 text-xs font-medium text-slate-900">
+                            <input type="checkbox" checked={pdfPricingReviewed}
+                              onChange={(event) => setPdfPricingReviewed(event.target.checked)} />
+                            I have reviewed the original PDF, selling-price matrix, hotel/vehicle/pax combinations, and validity. This submits a reviewable document, NOT an approved Portal rate.
+                          </label>
+                          <Button type="button" size="sm" disabled={pdfPricingSubmitting || !pdfSourceFile || !pdfPricingReviewed}
+                            onClick={() => void submitPdfBrochurePricing()}>
+                            {pdfPricingSubmitting ? "Saving private original & pricing review…" : "Save PDF Brochure Pricing for Independent Approval"}
+                          </Button>
+                        </>
+                      ) : (
+                        <p className="text-amber-800">The PDF prices are not yet structurally eligible. Confirm the Programme is Cloud Synced and every package option, validity period, pax and occupancy has valid data.</p>
+                      )}
+                      <p className="text-[11px] text-slate-600">An authentic saved CRM quotation can alternatively be matched above. PDF-origin pricing goes through private original-file review and a separate authorised approver; it cannot auto-publish.</p>
+                    </div>
                   )}
                 </div>
               )}
@@ -1229,7 +1337,12 @@ function ItineraryMasterPage() {
               {record.portalSnapshot ? <dl className="mt-2 space-y-1 text-[10px]"><InfoLine label="Server snapshot" value={record.portalSnapshot.id} /><InfoLine label="Brochure version" value={`V${record.portalSnapshot.version}`} /><InfoLine label="Portal approval" value={record.portalSnapshot.status} /><InfoLine label="Submitted" value={record.portalSnapshot.submittedAt || "Server timestamp unavailable"} /></dl> : <p className="mt-2 text-[10px] text-amber-700">No server-confirmed snapshot has been submitted.</p>}
               <Button variant="outline" className="mt-3 h-8 w-full text-xs" disabled={submittingSnapshot || !portalBrochureEligible || record.portalSnapshot?.status === "Approved"} onClick={() => void submitSnapshot()}>{submittingSnapshot ? "Submitting…" : record.portalSnapshot ? "Refresh / submit exact snapshot" : "Submit Brochure Pricing for Approval"}</Button>
               {approvalQueue.length > 0 && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Portal Pricing Approval Queue</p>{approvalQueue.map((item) => <Button key={item.id} variant="outline" className="h-auto w-full justify-start whitespace-normal p-2 text-left text-[10px]" onClick={() => void openQueueSnapshot(item.id)}>{item.programme_id} · V{item.version} · {item.snapshot_hash.slice(0, 12)}</Button>)}</div>}
-              {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p><pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
+              {queueSnapshot?.snapshot && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Authoritative server snapshot</p>{queueSnapshot.pdfSource && <div className="my-2 rounded border border-amber-200 bg-amber-50 p-2 text-xs">
+                <strong>Original privately stored PDF</strong>
+                <p>SHA-256: <code>{queueSnapshot.pdfSource.sha256}</code></p>
+                <a className="text-blue-700 underline" href={queueSnapshot.pdfSource.downloadUrl} target="_blank" rel="noreferrer">Open original source PDF for independent price verification</a>
+                <p>After inspecting it, include the first 12 SHA characters in the attestation reference.</p>
+              </div>}<pre className="max-h-40 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(queueSnapshot.snapshot, null, 2)}</pre><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveQueueSnapshot()}>Approve authoritative snapshot</Button></div>}
               {authLifecycle.employee?.role === "Super Admin" && record.portalSnapshot?.status === "Pending" && <div className="mt-3 space-y-2 border-t pt-3"><p className="text-[10px] font-semibold">Independent Super Admin review</p><Input className="h-8 text-xs" placeholder="Verification method *" value={verificationMethod} onChange={(event) => setVerificationMethod(event.target.value)} /><Input className="h-8 text-xs" placeholder="Attestation reference *" value={attestationReference} onChange={(event) => setAttestationReference(event.target.value)} /><Textarea className="min-h-16 text-xs" placeholder="Reviewer remarks" value={reviewerRemarks} onChange={(event) => setReviewerRemarks(event.target.value)} /><Button className="h-8 w-full text-xs" disabled={!verificationMethod.trim() || !attestationReference.trim()} onClick={() => void approveSnapshot()}>Approve server snapshot</Button><p className="text-[10px] text-slate-500">The server rejects self-approval and revalidates the immutable price matrix.</p></div>}
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>

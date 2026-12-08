@@ -72,6 +72,8 @@ export interface ItineraryRecord {
   importedAt?: string;
   importWarnings?: string[];
   sourcePricing?: unknown[];
+  /** Actual file SHA-256 confirmed by the CRM server; used for PDF Brochure source linkage. */
+  sourcePdfSha256?: string;
   sourceHotelSupplements?: unknown[];
   fieldSources?: Partial<Record<"title" | "code" | "nights" | "daysCount" | "startCity" | "endCity" | "route" | "overview" | "days" | "highlights" | "inclusions" | "exclusions" | "facts" | "notes", ItineraryFieldSource>>;
 }
