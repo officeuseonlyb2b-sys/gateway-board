@@ -34,6 +34,8 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
+import { reviewedPdfProgramme } from "@/lib/pdf-routing-review";
+import { listCloudRoutings, syncRoutingToCloud, toCloudProgramme } from "@/lib/crm-routing-registry";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -128,6 +130,8 @@ function ItineraryMasterPage() {
   const [uploadedCosting, setUploadedCosting] = useState<SavedQuote | null>(null);
   const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");
+  const [savingPdfRouting, setSavingPdfRouting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -488,6 +492,7 @@ function ItineraryMasterPage() {
       setProgrammeSearch("");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      setPdfProgrammeCode("");
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       toast.success("Brochure PDF auto-filled " + populated.days.length + " day(s) in Itinerary Builder. Review missing details, Overview and Banner.", { duration: 9000 });
@@ -495,6 +500,109 @@ function ItineraryMasterPage() {
       toast.error(error instanceof Error ? error.message : "Cannot read Brochure Costing PDF. Nothing was changed.");
     } finally {
       setPdfLoading(false);
+    }
+  };
+
+  /** A verified PDF route may become a canonical routing only through an
+   * explicit review and the protected CRM Cloud registry, never the PDF alone. */
+  const saveReviewedPdfRouting = async () => {
+    if (savingPdfRouting) return;
+    setSavingPdfRouting(true);
+    try {
+      if (record.programmeId || record.routingSnapshot)
+        throw new Error("This itinerary already has a Programme. Review that link rather than creating a duplicate.");
+      const code = pdfProgrammeCode.trim().toUpperCase();
+      const draft = reviewedPdfProgramme(record, crypto.randomUUID(), code);
+      const identity = draft.snapshot.routingFingerprint;
+      // Cloud lookup is mandatory: browser-local programmes are not enough to
+      // establish unique code ownership across employees.
+      const cloudRoutings = await listCloudRoutings(true, true);
+      const localCodeOwner = programmes.find((programme) => programme.code.trim().toUpperCase() === code);
+      const cloudCodeOwner = cloudRoutings.find((programme) => programme.programme_code.trim().toUpperCase() === code);
+      const sameCloudRoute = cloudRoutings.find((programme) => programme.active && !programme.deleted_at && programme.routing_fingerprint === identity);
+      if (cloudCodeOwner && (!cloudCodeOwner.active || cloudCodeOwner.deleted_at))
+        throw new Error("Programme Code " + code + " is reserved by an inactive/archived Cloud routing. Choose another code.");
+      if (cloudCodeOwner && cloudCodeOwner.routing_fingerprint !== identity)
+        throw new Error("Programme Code " + code + " already belongs to a different saved routing. No existing routing was changed.");
+      if (localCodeOwner && programmeRoutingFingerprint(localCodeOwner) !== identity)
+        throw new Error("Programme Code " + code + " belongs to a different local routing. Choose another code.");
+      const existing = cloudCodeOwner || sameCloudRoute;
+      if (existing) {
+        if (!window.confirm("Exact saved Cloud Programme " + existing.programme_code + " matches these reviewed days. Link this existing Programme rather than creating a duplicate?")) return;
+        const programme = toCloudProgramme(existing);
+        const next: ItineraryRecord = {
+          ...record,
+          programmeId: programme.id,
+          programmeCode: programme.code,
+          programmeName: programme.name,
+          routingFingerprint: existing.routing_fingerprint,
+          startCity: draft.snapshot.startCity,
+          endCity: draft.snapshot.endCity,
+          cloudSyncStatus: "Cloud Synced",
+          cloudSyncedAt: existing.updated_at,
+          status: "Draft",
+          updatedAt: new Date().toISOString(),
+          updatedBy: actor,
+        };
+        await saveItinerary(next);
+        setRecord(next);
+        setHasSelection(true);
+        setRecords((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+        setProgrammes((items) => items.some((item) => item.id === programme.id) ? items : [...items, programme]);
+        setProgrammeSearch("");
+        toast.success("Exact Cloud Programme linked. PDF price references remain unapproved until a saved Brochure version is matched.");
+        return;
+      }
+      if (localCodeOwner || programmes.some((programme) => programmeRoutingFingerprint(programme) === identity))
+        throw new Error("An identical local routing exists but is not confirmed by Cloud. Sync/reconcile it from Itinerary Master before creating another.");
+      if (!window.confirm("Save the reviewed " + draft.snapshot.daysCount + "-day PDF routing as a NEW Programme " + code + " in Itinerary Master and sync it to CRM Cloud? This does not approve any PDF prices.")) return;
+      const next: ItineraryRecord = {
+        ...record,
+        programmeId: draft.programme.id,
+        programmeCode: draft.programme.code,
+        programmeName: draft.programme.name,
+        routingFingerprint: identity,
+        routingSnapshot: draft.snapshot,
+        startCity: draft.snapshot.startCity,
+        endCity: draft.snapshot.endCity,
+        status: "Routing Saved",
+        cloudSyncStatus: "Local Saved",
+        portalSnapshot: undefined,
+        portalPublication: undefined,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor,
+      };
+      await saveItinerary(next, { replaceRoutingSnapshot: true });
+      setRecord(next);
+      setHasSelection(true);
+      setRecords((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+      setProgrammes((items) => items.some((item) => item.id === draft.programme.id) ? items : [...items, draft.programme]);
+      try {
+        const synced = await syncRoutingToCloud(next, undefined, false);
+        if (synced.programme_id !== draft.programme.id ||
+            synced.programme_code !== draft.programme.code ||
+            synced.routing_fingerprint !== identity ||
+            !synced.active || synced.deleted_at)
+          throw new Error("CRM Cloud response did not confirm the exact saved routing.");
+        const confirmed: ItineraryRecord = {
+          ...next, cloudSyncStatus: "Cloud Synced",
+          cloudSyncedAt: synced.updated_at, cloudActive: true,
+        };
+        await saveItinerary(confirmed);
+        setRecord(confirmed);
+        setRecords((items) => [confirmed, ...items.filter((item) => item.id !== confirmed.id)]);
+        toast.success("Reviewed Programme saved in Itinerary Master and confirmed in CRM Cloud. Brochure Pricing approval remains separate.");
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Cloud routing sync was not confirmed";
+        const failed: ItineraryRecord = { ...next, cloudSyncStatus: "Sync Failed", cloudSyncError: message };
+        await saveItinerary(failed).catch(() => {});
+        setRecord(failed);
+        toast.error("Routing saved locally but Cloud sync failed: " + message + ". Do not submit pricing until reconciled.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not save the PDF Programme.");
+    } finally {
+      setSavingPdfRouting(false);
     }
   };
 
@@ -907,6 +1015,19 @@ function ItineraryMasterPage() {
                  )}
                </div>
                <div className="md:col-span-6 text-xs font-semibold text-slate-600">Review the PDF-filled itinerary below. Before Portal publishing, verify the canonical Programme and a separately finalized Brochure Costing version.</div>
+               {record.importIdentity?.startsWith("crm-pdf-review:") && !record.programmeId && (
+                 <div className="md:col-span-6 rounded-lg border border-sky-200 bg-sky-50 p-3">
+                   <h3 className="text-sm font-bold text-sky-950">Step 2 — Review & Save PDF Routing to Itinerary Master</h3>
+                   <p className="mt-1 text-xs text-sky-900">The day-wise route is imported, but is not a saved CRM Programme yet. Confirm each day's route and overnight city using the pencil editor below, enter a unique Programme Code, then save and sync. Existing matching Cloud routing is reused, never overwritten.</p>
+                   <div className="mt-2 flex flex-wrap items-end gap-2">
+                     <label className="min-w-52 grow text-xs font-medium text-slate-800">Programme Code (not printed in the PDF)
+                       <Input className="mt-1 h-9 bg-white" value={pdfProgrammeCode} onChange={(event) => setPdfProgrammeCode(event.target.value.toUpperCase())} placeholder="e.g. EMPIND05" />
+                     </label>
+                     <Button disabled={savingPdfRouting || !pdfProgrammeCode.trim()} onClick={() => void saveReviewedPdfRouting()}>{savingPdfRouting ? "Verifying CRM Cloud…" : "Review & Save Routing"}</Button>
+                   </div>
+                   <p className="mt-2 text-[11px] text-amber-900">This saves reviewed routing only. PDF guide, transport and meal figures remain reference-only. A genuine saved Brochure Costing version and independent pricing approval are still required before Portal push.</p>
+                 </div>
+               )}
               <Field className="md:col-span-3" label="Linked Programme"><Input className={inputClass} value={programmeSearch || (selectedProgramme ? `${selectedProgramme.code} · ${selectedProgramme.name}` : "")} onChange={(event) => setProgrammeSearch(event.target.value)} placeholder="Search saved routing name, code, city or route" /><select aria-label="Select canonical Programme" className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.programmeId || ""} onChange={(event) => { const programme = programmes.find((item) => item.id === event.target.value); if (programme) selectProgramme(programme); }}><option value="">{programmeOptions.length ? "Select a saved routing…" : "No saved routings yet"}</option>{programmeOptions.map((programme) => { const entry = programmeRegistry.find((item) => item.programme.id === programme.id); const version = entry?.brochureVersion; return <option key={programme.id} value={programme.id}>{programme.code} · {programme.name} · {programme.duration_label} · {version ? `Costing V${version.version} · ${version.status}` : entry?.status || "No saved costing"}</option>; })}</select><span className="mt-1 block text-[10px] text-slate-500">Only routings explicitly saved to Itinerary Master are selectable. Pricing is optional for an editable itinerary draft.</span>{record.programmeId && !record.brochureVersionId && <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-900">Programme linked · No matching saved Brochure Costing version. This itinerary draft remains editable and saveable.</span>}</Field>
               <Field className="md:col-span-3" label={`Duration · Nights ${record.fieldSources?.nights === "Programme" ? "Programme" : "Manual"} / Days ${record.fieldSources?.daysCount === "Programme" ? "Programme" : "Manual"}`}><div className="grid grid-cols-2 gap-2"><Input type="number" min="0" className={inputClass} aria-label="Duration nights" value={record.nights ?? ""} onChange={(event) => update("nights", event.target.value === "" ? null : Number(event.target.value))} placeholder="Nights" /><Input type="number" min="1" className={inputClass} aria-label="Duration days" value={record.daysCount ?? ""} onChange={(event) => update("daysCount", event.target.value === "" ? null : Number(event.target.value))} placeholder="Days" /></div><span className="mt-1 block text-[10px] text-slate-500">{record.programmeId ? "Auto-filled; editable when Programme data needs correction" : "Can be entered manually when not in Programme Master"}</span></Field>
 
