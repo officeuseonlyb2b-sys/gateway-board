@@ -35,9 +35,10 @@ import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
 import { exactSavedBrochuresForPdf, reviewedPdfProgramme } from "@/lib/pdf-routing-review";
+import { createPdfBrochureReviewCandidate, preparePdfBrochurePricingReview } from "@/lib/pdf-brochure-pricing-review";
 import { listCloudRoutings, syncRoutingToCloud, toCloudProgramme } from "@/lib/crm-routing-registry";
 import type { SavedQuote } from "@/lib/quotes-store";
-import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
+import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing, saveServerConfirmedPdfBrochureVersion } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
 import { quotesFromQueries, useSavedQuotes } from "@/lib/quotes-store";
 import { useAccessibleQueries } from "@/lib/crm/access";
@@ -65,7 +66,7 @@ import {
 import type { SavedProgram } from "@/lib/wizard/agents-store";
 import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
-import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
+import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
@@ -132,6 +133,9 @@ function ItineraryMasterPage() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");
   const [savingPdfRouting, setSavingPdfRouting] = useState(false);
+  const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
+  const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
+  const [pdfPricingSubmitting, setPdfPricingSubmitting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -301,6 +305,10 @@ function ItineraryMasterPage() {
     (linkedPricingVersion ? quotes.find((quote) => quote.id === linkedPricingVersion.source_quote_id) : undefined);
   const portalBrochureEligible = isPortalBrochureCostingLink(record, selectedQuote, linkedPricingVersion);
   const pdfSavedBrochureMatches = useMemo(() => exactSavedBrochuresForPdf(record, selectedProgramme, quotes, brochures, db.cities), [record, selectedProgramme, quotes, brochures, db.cities]);
+  const pdfPriceReview = useMemo(() => {
+    try { return record.sourcePricing?.length && record.programmeId ? preparePdfBrochurePricingReview(record) : undefined; }
+    catch { return undefined; }
+  }, [record]);
   const publishedPricingVersions = brochures.filter(
     (version) => version.status !== "Draft" && version.programme_id === record.programmeId &&
       (!record.routingFingerprint || !version.route_fingerprint || version.route_fingerprint === record.routingFingerprint),
@@ -362,6 +370,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPdfProgrammeCode("");
     setTab("plan");
     setPortalPreview(false);
@@ -373,6 +383,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -515,6 +527,8 @@ function ItineraryMasterPage() {
       setProgrammeSearch("");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      setPdfSourceFile(file);
+      setPdfPricingReviewed(false);
       setPdfProgrammeCode("");
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -562,6 +576,7 @@ function ItineraryMasterPage() {
         // reference. It remains visible after page reload without duplicating it.
         const next: ItineraryRecord = {
           ...record,
+          code: record.code.trim() || programme.code,
           programmeId: programme.id,
           programmeCode: programme.code,
           programmeName: programme.name,
@@ -598,6 +613,7 @@ function ItineraryMasterPage() {
       if (!window.confirm("Save the reviewed " + draft.snapshot.daysCount + "-day PDF routing as a NEW Programme " + code + " in Itinerary Master and sync it to CRM Cloud? This does not approve any PDF prices.")) return;
       const next: ItineraryRecord = {
         ...record,
+        code: record.code.trim() || draft.programme.code,
         programmeId: draft.programme.id,
         programmeCode: draft.programme.code,
         programmeName: draft.programme.name,
@@ -643,6 +659,55 @@ function ItineraryMasterPage() {
       toast.error(error instanceof Error ? error.message : "Could not save the PDF Programme.");
     } finally {
       setSavingPdfRouting(false);
+    }
+  };
+
+  /** Convert original PDF pricing into a server-authored Ready for Review
+   * Brochure version. This never grants independent approval or publication. */
+  const submitPdfBrochurePricing = async () => {
+    if (pdfPricingSubmitting) return;
+    if (!pdfSourceFile) {
+      toast.error("Re-upload the original Brochure PDF in Step 1 before submitting its pricing for review.");
+      return;
+    }
+    if (!pdfPricingReviewed) {
+      toast.error("Please inspect the PDF prices and confirm review before creating a Brochure snapshot.");
+      return;
+    }
+    setPdfPricingSubmitting(true);
+    try {
+      const bytes = await pdfSourceFile.arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha = [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, "0")).join("");
+      const brochure = createPdfBrochureReviewCandidate(record, sha, actor);
+      const server = await persistReviewedPdfBrochureVersion(brochure, pdfSourceFile);
+      await saveServerConfirmedPdfBrochureVersion(brochure);
+      const next: ItineraryRecord = {
+        ...record,
+        code: record.code.trim() || record.programmeCode,
+        costingQuoteId: brochure.source_quote_id,
+        sourcePdfSha256: server.sourceSha256,
+        brochureId: brochure.brochure_id,
+        brochureVersionId: brochure.id,
+        pricingValidity: { from: brochure.validity_from, till: brochure.validity_till },
+        pricingCoverage: {
+          readiness: brochurePricingCoverage(brochure).readiness,
+          warnings: [...(brochure.coverage_warnings || [])],
+        },
+        portalSnapshot: undefined,
+        portalPublication: undefined,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actor,
+      };
+      await saveItinerary(next);
+      setRecord(next);
+      setHasSelection(true);
+      setRecords((items) => [next, ...items.filter((item) => item.id !== next.id)]);
+      toast.success("Original PDF and exact package prices saved for independent review. Submit the authoritative pricing snapshot next.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "PDF Brochure pricing review could not be confirmed by the server.");
+    } finally {
+      setPdfPricingSubmitting(false);
     }
   };
 
