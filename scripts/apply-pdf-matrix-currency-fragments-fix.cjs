@@ -37,6 +37,14 @@ try{
     throw Error("STOP: Local real-PDF assertion differs; no files changed.");
    next=oldNorm.replace(oldSegment,newSegment);
   }
+  if(item.file==="scripts/test-itinerary-pdf-commercial-matrix.ts"){
+   const assertLine='assert.equal(prices.filter((item) => item.category === "Package").length, 276, "23 rows × 4 hotel options × 3 occupancies must be extracted");';
+   const anchor='const rate = (name: string, category = "Package") => prices.find((item) => item.category === category && item.item.includes(name));';
+   if(!next.includes(assertLine)){
+    if(next.split(anchor).length!==2)throw Error("STOP: Synthetic price test assertion anchor changed; no files changed.");
+    next=next.replace(anchor,anchor+"\n"+assertLine);
+   }
+  }
   if(next!==oldNorm)updates.push({file:item.file,old:local,next:local.includes("\r\n")?next.replace(/\n/g,"\r\n"):next});
  }
  if(!updates.length){console.log("PASS: Matrix currency-fragment fix already present.");process.exit(0);}
