@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import type { ItineraryRecord } from "../src/lib/itineraries-store";
 import type { CloudRouting } from "../src/lib/crm-routing-registry";
 import type { SavedQuote } from "../src/lib/quotes-store";
+import type { DraftRecord } from "../src/lib/drafts-store";
+import type { QuoteDraft } from "../src/lib/wizard/types";
 import { programmeRoutingFingerprint } from "../src/lib/programme-routing-identity";
 import { savedProgrammeFromCloud } from "../src/lib/pdf-existing-programme-match";
-import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "../src/lib/pdf-existing-programme-match";
+import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints, findBrochureCostingSourceHints } from "../src/lib/pdf-existing-programme-match";
 
 const pdf: ItineraryRecord = {
   id:"import-1",title:"Mahakaal Darshan",code:"",programmeId:"",
@@ -69,4 +71,38 @@ assert.equal(verifyPdfAgainstCloudProgrammes(numbered,[route],[matchingQuote]).s
 const localMatches=findUnverifiedPdfProgrammeHints(pdf,[savedProgrammeFromCloud(route)]);
 assert.deepEqual(localMatches,[{id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan"}]);
 assert.equal(findUnverifiedPdfProgrammeHints(pdf,[{...savedProgrammeFromCloud(route),status:"Archived"}]).length,0);
+const cities=[{id:"city-idr",name:"Indore"},{id:"city-ujj",name:"Ujjain"},{id:"city-bho",name:"Bhopal"}];
+const brochureDraft = {
+  query_type:"Brochure",nights:1,program_id:route.programme_id,program_code:"EMPMAH02",
+  program_name:"Mahakaal Darshan",program_mode:"existing",
+  tour_start_city:"city-idr",departure_city:"city-idr",
+  routing:[
+    {day:1,from_city:"city-idr",to_city_ids:["city-ujj"],city_id:"city-ujj",overnight:true},
+    {day:2,from_city:"city-ujj",to_city_ids:["city-idr"],city_id:"city-idr",overnight:false},
+  ],
+} as unknown as QuoteDraft;
+const brochureQuote = {
+  draft_snapshot:brochureDraft,
+  brochure_source:{
+    programme_id:route.programme_id,programme_code:"EMPMAH02",
+    programme_name:"Mahakaal Darshan",pax_min:1,pax_max:20,
+  },
+} as SavedQuote;
+assert.deepEqual(findBrochureCostingSourceHints(pdf,[brochureQuote],[],cities),[
+  {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Saved Brochure Costing"},
+]);
+const draftRecord={wizard_state:brochureDraft} as DraftRecord;
+assert.deepEqual(findBrochureCostingSourceHints(pdf,[],[draftRecord],cities),[
+  {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Brochure Costing Draft"},
+]);
+const wrongDraft={...brochureDraft,routing:[
+  brochureDraft.routing[0],
+  {...brochureDraft.routing[1],to_city_ids:["city-bho"]},
+]} as QuoteDraft;
+assert.deepEqual(findBrochureCostingSourceHints(pdf,[{...brochureQuote,draft_snapshot:wrongDraft}],[],cities),[],
+  "Do not infer code/name from a different day-wise Brochure route");
+assert.deepEqual(findBrochureCostingSourceHints({...pdf,title:"A different tour"},[brochureQuote],[],cities),[],
+  "Saved Brochure title must match the printed PDF.");
+assert.deepEqual(findBrochureCostingSourceHints({...pdf,importIdentity:""},[brochureQuote],[],cities),[],
+  "Only a genuine CRM Brochure PDF can recover Brochure programme hints.");
 console.log("PASS: PDF links only the exact unique active saved Cloud Programme; route/name/overnight/duration/quote hash conflicts and ambiguities blocked; price reference unchanged.");
