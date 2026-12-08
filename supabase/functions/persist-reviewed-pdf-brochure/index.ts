@@ -108,7 +108,15 @@ Deno.serve(async (request) => {
   const storagePath = brochure.id + "/" + sourceHash + ".pdf";
   const upload = await admin.storage.from(BUCKET)
     .upload(storagePath,data,{contentType:"application/pdf",upsert:false});
-  if (upload.error) return json({error:"Private original PDF storage failed"},502);
+  if (upload.error) {
+    // A previous attempt may have uploaded the original file successfully but
+    // failed before writing the audit row. Retry only if private stored bytes
+    // hash to the EXACT same PDF, never silently overwrite different evidence.
+    const old = await admin.storage.from(BUCKET).download(storagePath);
+    if (old.error || !old.data ||
+        await sha256(new Uint8Array(await old.data.arrayBuffer())) !== sourceHash)
+      return json({error:"Private original PDF storage failed or conflicts with existing evidence"},502);
+  }
   const sourceQuote = {
     id:sourceId, content_hash:sourceHash,
     source_type:"Reviewed CRM PDF", source_filename:String(body.sourceFilename||"Brochure.pdf").slice(0,180),
