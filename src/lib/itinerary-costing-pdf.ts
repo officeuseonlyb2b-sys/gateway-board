@@ -16,7 +16,7 @@ type PdfLine = { page: number; x: number; y: number; text: string };
 /** Values from a draft review are evidence only, never Brochure approval. */
 export type PdfSourcePrice = {
   source: "CRM Quotation Review PDF";
-  category: "Transport" | "Miscellaneous" | "Meals";
+  category: "Transport" | "Guides" | "Miscellaneous" | "Meals";
   item: string;
   priceBasis: string;
   sellingPrice: number;
@@ -46,6 +46,26 @@ export function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[
       verified: false, publishingEligible: false,
     });
   };
+  // Page 1: Final Total of OPTIONAL guides, separately for each language/pax slab.
+  // Do not confuse this with included guides or a final package total.
+  const guideTotalRow = quotePdfLines(fragments.filter((f) =>
+    f.page === 1 && f.x >= 185 && f.x < 240 && f.y > 515 && f.y < 550))
+    .find((line) => /^Final\s+Total$/i.test(line.text));
+  if (guideTotalRow) {
+    const guideColumns = [
+      { language: "Hindi", slab: "1–5 pax", xMin: 262, xMax: 312 },
+      { language: "Hindi", slab: "6–14 pax", xMin: 330, xMax: 384 },
+      { language: "Hindi", slab: "15+ pax", xMin: 402, xMax: 455 },
+      { language: "English", slab: "1–5 pax", xMin: 473, xMax: 525 },
+      { language: "English", slab: "6–14 pax", xMin: 543, xMax: 596 },
+      { language: "English", slab: "15+ pax", xMin: 613, xMax: 663 },
+    ];
+    for (const column of guideColumns) {
+      add("Guides", column.language + " optional guides — " + column.slab,
+        "Optional guide total · " + column.slab,
+        currencyValue(fragments, 1, column.xMin, column.xMax, guideTotalRow.y));
+    }
+  }
   // Original CRM landscape quote-review layout (842pt wide).
   // Capture only FINAL SELLING TOTAL columns, never supplier base/markup/GST.
   const transport = quotePdfLines(fragments.filter((f) =>
@@ -266,7 +286,7 @@ export function parseBrochureCostingPdfFragments(
   const extractedPrices = extractSourceSellingPrices(fragments);
   const warnings: string[] = [];
   if (isDraft) warnings.push("This is a Draft Final Quotation Review, not approved Brochure Costing.");
-  if (extractedPrices.length) warnings.push(extractedPrices.length + " reference selling-price rows were extracted (transport, meals, miscellaneous). They are review-only and cannot become Portal prices.");
+  if (extractedPrices.length) warnings.push(extractedPrices.length + " reference selling-price rows were extracted (transport, guides, meals, miscellaneous). They are review-only and cannot become Portal prices.");
   const unselectedHotels = [...hotelSelectionByDay.values()].filter((name) => /^Not selected$/i.test(name)).length;
   if (unselectedHotels) warnings.push(unselectedHotels + " night(s) show 'Not selected' hotel in this PDF.");
   if (missingHotels) warnings.push("Brochure hotel rate validity needs verification for " + missingHotels + " night(s).");
