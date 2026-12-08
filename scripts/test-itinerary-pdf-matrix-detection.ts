@@ -18,7 +18,7 @@ const header: PdfQuoteFragment[] = [
 ];
 assert.equal(isCompactMatrixBrochurePdf(header), true, "Fragmented 3-page matrix must be detected");
 assert.throws(() => parseBrochureCostingPdfFragments(header,"incomplete.pdf"),
-  /Commercial matrix is readable, but Programme or Duration could not be verified/,
+  /commercial matrix is readable, but Programme or Duration could not be verified/i,
   "Incomplete compact PDFs must fail in the compact parser, never with the old Page 4 meals-table message");
 const oldLayout: PdfQuoteFragment[] = [
   { page: 1, x: 25, y: 38, text: "Final Quotation Review" },
