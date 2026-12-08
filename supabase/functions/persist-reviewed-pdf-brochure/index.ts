@@ -66,7 +66,7 @@ Deno.serve(async (request) => {
     const scenario = source as Record<string,unknown>;
     const key = String(scenario.id || "");
     if (!key || identities.has(key) ||
-        !Number.isInteger(scenario.pax) || Number(scenario.pax) < 1 ||
+        !Number.isInteger(Number(scenario.pax)) || Number(scenario.pax) < 1 ||
         typeof scenario.hotel_category !== "string" || !scenario.hotel_category.trim() ||
         typeof scenario.accommodation_option_id !== "string" || !scenario.accommodation_option_id.trim() ||
         typeof scenario.transport !== "string" || !scenario.transport.trim() ||
