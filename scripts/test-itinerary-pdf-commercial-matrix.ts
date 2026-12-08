@@ -44,7 +44,12 @@ const priceColumns: Array<[number, number]> = [
   [631,12185],[648.9,10453],[667,10222],
   [770.4,13687],[788.2,11261],[806.1,10953],
 ];
-for (const [x, amount] of priceColumns) put(1, x, 131.4, "₹" + amount.toLocaleString("en-IN"));
+for (const [x, amount] of priceColumns) {
+  // Actual PDF.js may put the rupee glyph and numeric amount into separate
+  // fragments. This failed the previous synthetic-only test coverage.
+  put(1, x, 131.4, "₹");
+  put(1, x + 1.1, 131.4, amount.toLocaleString("en-IN"));
+}
 put(1, 255, 438, "Final Total");
 for (const [x, amount] of [[321,3465],[383,4043],[444,4620],[506,4620],[567,5198],[628,5775]])
   put(1, x, 438, "₹" + amount.toLocaleString("en-IN"));
