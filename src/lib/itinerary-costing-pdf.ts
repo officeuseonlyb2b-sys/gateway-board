@@ -291,7 +291,7 @@ export function parseBrochureCostingPdfFragments(
   if (unselectedHotels) warnings.push(unselectedHotels + " night(s) show 'Not selected' hotel in this PDF.");
   if (missingHotels) warnings.push("Brochure hotel rate validity needs verification for " + missingHotels + " night(s).");
   if (/Rate Not Configured|Brochure Rate Not Configured/i.test(allText))
-    warnings.push("Brochure hotel rates are not fully configured. No Portal selling price was imported.");
+    warnings.push("Brochure hotel rates are not fully configured. No approved final per-person Portal package price was imported.");
   if (/published travel validity.*missing or invalid/i.test(allText))
     warnings.push("Published travel validity is missing or invalid; publication remains blocked.");
   if (reviewAlerts.length) warnings.push(...reviewAlerts.map((item) => "Review: " + item));
