@@ -677,6 +677,22 @@ function ItineraryMasterPage() {
     setPdfPricingSubmitting(true);
     try {
       const bytes = await pdfSourceFile.arrayBuffer();
+      const fresh = await parseBrochureCostingPdf(bytes.slice(0), pdfSourceFile.name);
+      if (fresh.data.title?.trim() !== record.title.trim() ||
+          fresh.data.nights !== record.nights ||
+          fresh.data.daysCount !== record.daysCount ||
+          fresh.data.days?.map((d) => d.route).join("|") !== record.days.map((d) => d.route).join("|"))
+        throw new Error("The selected original PDF does not match this saved Programme routing and duration.");
+      // A reviewed source document must contain the EXACT package prices that
+      // were imported and shown to the operator. A different document, even
+      // with the same programme name, must never authenticate these prices.
+      const packagePriceIdentity = (rows: unknown[] = []) => rows
+        .filter((raw): raw is {category:string;item:string;priceBasis:string;sellingPrice:number} =>
+          !!raw && typeof raw === "object" && "category" in raw && (raw as {category:unknown}).category === "Package")
+        .map((item) => [item.item, item.priceBasis, item.sellingPrice].join("|"))
+        .sort().join("\n");
+      if (packagePriceIdentity(fresh.data.sourcePricing || []) !== packagePriceIdentity(record.sourcePricing || []))
+        throw new Error("Original PDF package prices differ from this imported review. Re-import the correct PDF and review all selling amounts.");
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const sha = [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, "0")).join("");
       const brochure = createPdfBrochureReviewCandidate(record, sha, actor);
