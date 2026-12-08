@@ -1,6 +1,6 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
-import { firstPdfCity, lastPdfCity, splitPdfRouteCities } from "@/lib/pdf-routing-review";
+import { firstPdfCity, lastPdfCity, splitPdfRouteCities, normalizePdfImportedRouteFields } from "@/lib/pdf-routing-review";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -339,7 +339,7 @@ export function parseBrochureCostingPdfFragments(
       exclusions: "PDF", facts: "PDF", notes: "PDF",
     },
   };
-  return { data, warnings, sourceQuery: quoteNumber, reviewRequired: true, fileName };
+  return { data: normalizePdfImportedRouteFields(data), warnings, sourceQuery: quoteNumber, reviewRequired: true, fileName };
 }
 
 export async function parseBrochureCostingPdf(buffer: ArrayBuffer, filename: string): Promise<PdfCostingDraft> {
