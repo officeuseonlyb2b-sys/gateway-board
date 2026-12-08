@@ -95,6 +95,15 @@ const draftRecord={wizard_state:brochureDraft} as DraftRecord;
 assert.deepEqual(findBrochureCostingSourceHints(pdf,[],[draftRecord],cities),[
   {id:route.programme_id,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Brochure Costing Draft"},
 ]);
+const newProgrammeBrochureDraft = {
+  ...brochureDraft, program_mode:"new",program_name:"Old Template Name",
+  program_code:"OLDPROG",new_program_name:"Mahakaal Darshan",
+  new_program_code:"EMPMAH02",program_id:undefined,
+} as QuoteDraft;
+assert.deepEqual(findBrochureCostingSourceHints(pdf,[],
+  [{wizard_state:newProgrammeBrochureDraft} as DraftRecord],cities),[
+  {id:undefined,code:"EMPMAH02",name:"Mahakaal Darshan",origin:"Brochure Costing Draft"},
+]);
 const wrongDraft={...brochureDraft,routing:[
   brochureDraft.routing[0],
   {...brochureDraft.routing[1],to_city_ids:["city-bho"]},
