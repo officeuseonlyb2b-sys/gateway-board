@@ -72,6 +72,7 @@ import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from 
 import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
 import { publishedPortalDestination } from "@/lib/portal-destination";
 import { portalPublishReadiness } from "@/lib/portal-push-readiness";
+import { cloudVerifiedProgrammeForRecord, programmeCatalogueWithVerifiedPdf, type PdfVerifiedProgrammeSelection } from "@/lib/pdf-verified-programme-selector";
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
@@ -145,6 +146,7 @@ function ItineraryMasterPage() {
     localProgrammeId?: string;
     candidateCodes?: string[];
   } | null>(null);
+  const [pdfCloudVerifiedProgramme, setPdfCloudVerifiedProgramme] = useState<PdfVerifiedProgrammeSelection | null>(null);
   const [savingPdfRouting, setSavingPdfRouting] = useState(false);
   const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
   const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
@@ -282,19 +284,24 @@ function ItineraryMasterPage() {
       .filter((item) => durationFilter === "all" || String(item.daysCount || "") === durationFilter)
       .sort((left, right) => sort === "title" ? left.title.localeCompare(right.title) : right.updatedAt.localeCompare(left.updatedAt));
   }, [records, search, programmeFilter, statusFilter, durationFilter, sort]);
-  const selectedProgramme = programmes.find((programme) => programme.id === record.programmeId);
+  const cloudVerifiedSelection = cloudVerifiedProgrammeForRecord(record, pdfCloudVerifiedProgramme);
+  const effectiveProgrammes = useMemo(
+    () => programmeCatalogueWithVerifiedPdf(programmes, cloudVerifiedSelection),
+    [programmes, cloudVerifiedSelection],
+  );
+  const selectedProgramme = effectiveProgrammes.find((programme) => programme.id === record.programmeId);
   const programmeRegistry = useMemo(
-    () => buildProgrammeRoutingRegistry(programmes, quotes, brochures, costingDrafts, db.cities),
-    [programmes, quotes, brochures, costingDrafts, db.cities],
+    () => buildProgrammeRoutingRegistry(effectiveProgrammes, quotes, brochures, costingDrafts, db.cities),
+    [effectiveProgrammes, quotes, brochures, costingDrafts, db.cities],
   );
   const selectedRegistryEntry = programmeRegistry.find((entry) => entry.programme.id === record.programmeId);
   const programmeChoices = useMemo(
-    () => costedProgrammeChoices(programmes, quotes, brochures, db.cities),
-    [programmes, quotes, brochures, db.cities],
+    () => costedProgrammeChoices(effectiveProgrammes, quotes, brochures, db.cities),
+    [effectiveProgrammes, quotes, brochures, db.cities],
   );
   const programmeOptions = useMemo(
-    () => searchProgrammes(programmes, programmeSearch),
-    [programmes, programmeSearch],
+    () => searchProgrammes(effectiveProgrammes, programmeSearch),
+    [effectiveProgrammes, programmeSearch],
   );
   const directlyLinkedVersion = brochures.find(
     (version) => version.id === record.brochureVersionId && version.programme_id === record.programmeId &&
@@ -352,7 +359,7 @@ function ItineraryMasterPage() {
       })
     : { available: false, reason: "PRICE_ON_REQUEST" };
   const latestImport = records.filter((item) => item.importIdentity && item.importedAt).sort((a, b) => (b.importedAt || "").localeCompare(a.importedAt || ""))[0];
-  const validation = itineraryValidation(record, programmes);
+  const validation = itineraryValidation(record, effectiveProgrammes);
   const publishReadiness = portalPublishReadiness({
     hasProgramme: Boolean(record.programmeId && selectedProgramme),
     itineraryValidation: validation,
@@ -394,6 +401,7 @@ function ItineraryMasterPage() {
     setUploadedCosting(null);
     setPdfImportSummary(null);
     setPdfProgrammeVerification(null);
+    setPdfCloudVerifiedProgramme(null);
     setPdfSourceFile(null);
     setPdfPricingReviewed(false);
     setPdfProgrammeCode("");
@@ -408,6 +416,7 @@ function ItineraryMasterPage() {
     setUploadedCosting(null);
     setPdfImportSummary(null);
     setPdfProgrammeVerification(null);
+    setPdfCloudVerifiedProgramme(null);
     setPdfSourceFile(null);
     setPdfPricingReviewed(false);
     setPortalPreview(false);
@@ -555,12 +564,18 @@ function ItineraryMasterPage() {
    * A local Brochure Programme is a hint only, never a trusted Cloud link.
    */
   const autoVerifyPdfProgramme = async (imported: ItineraryRecord): Promise<ItineraryRecord> => {
+    setPdfCloudVerifiedProgramme(null);
     let cloudIssue = "";
     try {
       const cloud = await listCloudRoutings();
       const result = verifyPdfAgainstCloudProgrammes(imported, cloud, quotes);
       if (result.status === "matched") {
         const row = result.routing;
+        setPdfCloudVerifiedProgramme({
+          itineraryId: imported.id,
+          programme: result.programme,
+          routingFingerprint: row.routing_fingerprint,
+        });
         setProgrammes((items) => {
           const next = [...items.filter((item) =>
             item.id !== row.programme_id &&
