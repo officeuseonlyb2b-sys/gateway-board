@@ -30,9 +30,13 @@ function cell(fragments: readonly PdfQuoteFragment[], page: number, x1: number, 
     .sort((a, b) => a.x - b.x).map((f) => f.text).join(" "));
 }
 function money(value: string): number | null {
-  const matched = clean(value).match(/(?:₹|Rs\.?\s*)([\d,]+(?:\.\d{1,2})?)/i);
-  const number = matched ? Number(matched[1].replace(/,/g, "")) : NaN;
-  return Number.isFinite(number) && number > 0 ? number : null;
+  // The actual PDF can split '₹' and the amount into separate PDF.js text
+  // fragments. cell() joins fragments with spaces ('₹ 10,626'); tolerate that
+  // without ever reading supplier/base/markup columns or accepting ₹0.
+  const compact = clean(value).replace(/[\s\u00a0\u2007\u202f]+/g, "");
+  const matched = compact.match(/^(?:₹|Rs\.?|INR|¤)?([\d,]+(?:\.\d{1,2})?)$/i);
+  const amount = matched ? Number(matched[1].replace(/,/g, "")) : NaN;
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
 }
 function value(fragments: readonly PdfQuoteFragment[], page: number, x1: number, x2: number, y: number, tolerance = 3.4): number | null {
   return money(cell(fragments, page, x1, x2, y, tolerance));

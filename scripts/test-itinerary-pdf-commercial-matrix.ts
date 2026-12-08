@@ -44,7 +44,23 @@ const priceColumns: Array<[number, number]> = [
   [631,12185],[648.9,10453],[667,10222],
   [770.4,13687],[788.2,11261],[806.1,10953],
 ];
-for (const [x, amount] of priceColumns) put(1, x, 131.4, "₹" + amount.toLocaleString("en-IN"));
+for (const [x, amount] of priceColumns) {
+  // Actual PDF.js may put the rupee glyph and numeric amount into separate
+  // fragments. This failed the previous synthetic-only test coverage.
+  put(1, x, 131.4, "₹");
+  put(1, x + 1.1, 131.4, amount.toLocaleString("en-IN"));
+}
+// Regression: the printed matrix has 23 vehicle/pax rows, each with 12
+// final per-person package values. Supply fragmented glyphs in every row.
+for (let row = 1; row < 23; row++) {
+  const y = 131.4 + row * 9.6;
+  put(1, 121, y, String((row % 20) + 1));
+  put(1, 24, y - 2.4, row < 4 ? "AC Sedan" : "AC Innova Crysta");
+  for (let col = 0; col < priceColumns.length; col++) {
+    put(1, priceColumns[col][0], y, "₹");
+    put(1, priceColumns[col][0] + 1.1, y, (12000 + row * 100 + col * 11).toLocaleString("en-IN"));
+  }
+}
 put(1, 255, 438, "Final Total");
 for (const [x, amount] of [[321,3465],[383,4043],[444,4620],[506,4620],[567,5198],[628,5775]])
   put(1, x, 438, "₹" + amount.toLocaleString("en-IN"));
@@ -83,6 +99,7 @@ assert(parsed.warnings.some((warning) => warning.includes("headline routing diff
 
 const prices = parsed.data.sourcePricing as Array<{ category:string; item:string; priceBasis:string; sellingPrice:number; verified:boolean; publishingEligible:boolean }>;
 const rate = (name: string, category = "Package") => prices.find((item) => item.category === category && item.item.includes(name));
+assert.equal(prices.filter((item) => item.category === "Package").length, 276, "23 rows × 4 hotel options × 3 occupancies must be extracted");
 assert.equal(rate("Excellent Budget · Single")?.sellingPrice, 10626);
 assert.equal(rate("Excellent Budget · Double")?.sellingPrice, 9471);
 assert.equal(rate("3 Star · Double")?.sellingPrice, 9846);
