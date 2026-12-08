@@ -137,7 +137,7 @@ export function parseCompactMatrixBrochurePdf(
   const packageBands = [
     { hotel: "Option A · Excellent Budget", prices: [[348,370],[370,388],[388,406]] },
     { hotel: "Option B · 3 Star", prices: [[487,510],[510,527],[527,545]] },
-    { hotel: "Option C · 3 Star Deluxe", prices: [[627,649],[649,667],[667,684]] },
+    { hotel: "Option C · 3 Star Deluxe", prices: [[627,648],[648,665],[665,684]] },
     { hotel: "Option D · 4 Star", prices: [[766,787],[787,805],[805,831]] },
   ] as const;
   const paxRows = lines(inBox(fragments, 1, 115, 133, 126, 355))
