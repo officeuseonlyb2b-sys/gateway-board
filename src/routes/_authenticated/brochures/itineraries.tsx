@@ -355,6 +355,7 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfProgrammeCode("");
     setTab("plan");
     setPortalPreview(false);
   };
