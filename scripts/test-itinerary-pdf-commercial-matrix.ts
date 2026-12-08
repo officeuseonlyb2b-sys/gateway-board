@@ -7,6 +7,7 @@ const put = (page: number, x: number, y: number, text: string) => fragments.push
 
 // Compact 3-page Standard Hotel Mode print, not the older 7-page review.
 put(1, 25, 36, "Final Quotation Review");
+put(1, 26, 58, "1. Trip Information");
 put(1, 26, 93, "2. Commercial Package Matrix");
 put(1, 23, 104, "Brochure Rate");
 put(1, 26, 363, "2. Land Services — Pricing & Selection Review");
