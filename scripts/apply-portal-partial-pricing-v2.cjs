@@ -90,7 +90,13 @@ try {
      continue;
    }
    if(local===old){changes.push({p,old:local,next});continue}
-   if(old===null)throw Error("STOP: Existing custom file has no safe merge base: "+p);
+   if(old===null){
+     if(p.endsWith("portal-public-packages/index.ts") && local.includes('"reviewFlags",') && !local.includes('"reviewFlags", "pricingAvailability",')){
+       changes.push({p,old:local,next:local.replace('"reviewFlags",','"reviewFlags", "pricingAvailability",')});
+       continue;
+     }
+     throw Error("STOP: Existing custom file has no safe merge base: "+p);
+   }
    const suffix=String(changes.length);
    const localTemp=path.join(temp,"local"+suffix),baseTemp=path.join(temp,"base"+suffix),newTemp=path.join(temp,"new"+suffix);
    fs.writeFileSync(localTemp,local);fs.writeFileSync(baseTemp,old);fs.writeFileSync(newTemp,next);
