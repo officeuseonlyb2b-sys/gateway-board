@@ -174,11 +174,17 @@ export function findBrochureCostingSourceHints(
   for(const quote of quotes){
     const draft=quote.draft_snapshot;
     const source=quote.brochure_source;
-    if(!draft || draft.query_type!=="Brochure" || !source?.programme_code ||
-        !source.programme_name || !equals(source.programme_name,record.title) ||
-        !sameBrochureDraftRoute(record,draft,cities))continue;
-    const code=source.programme_code.trim().toUpperCase();
-    hints.set(code,{id:source.programme_id,code,name:source.programme_name,origin:"Saved Brochure Costing"});
+    if(!draft || draft.query_type!=="Brochure")continue;
+    const name=source?.programme_name || (draft.program_mode==="new"
+      ? draft.new_program_name || draft.program_name
+      : draft.program_name);
+    const rawCode=source?.programme_code || (draft.program_mode==="new"
+      ? draft.new_program_code || draft.program_code
+      : draft.program_code || draft.new_program_code);
+    if(!rawCode || !name || !equals(name,record.title) ||
+       !sameBrochureDraftRoute(record,draft,cities))continue;
+    const code=rawCode.trim().toUpperCase();
+    hints.set(code,{id:source?.programme_id || draft.program_id,code,name,origin:"Saved Brochure Costing"});
   }
   for(const item of drafts){
     const draft=item.wizard_state;
