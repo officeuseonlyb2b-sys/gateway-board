@@ -38,7 +38,7 @@ export function reviewedPdfProgramme(
     throw new Error("Programme Name is required before routing review.");
   const nights = record.nights;
   const daysCount = record.daysCount;
-  if (!Number.isInteger(nights) || nights === null || nights < 1 || daysCount !== nights + 1)
+  if (typeof nights !== "number" || typeof daysCount !== "number" || !Number.isInteger(nights) || !Number.isInteger(daysCount) || nights < 1 || daysCount !== nights + 1)
     throw new Error("Review Duration: nights and days must equal N Nights / N+1 Days.");
   const days = [...record.days].sort((a, b) => a.day - b.day);
   if (days.length !== daysCount || days.some((d, index) => d.day !== index + 1))
