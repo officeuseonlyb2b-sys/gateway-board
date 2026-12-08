@@ -68,11 +68,11 @@ function matchingAttributeExpression(tag,openBrace){
   abort("Cannot parse JSX Button attribute expression safely");
 }
 function replaceProp(tag,name,newValue) {
-  const matches=[...tag.matchAll(new RegExp("\\b"+name+"\\s*=","g"))];
+  const matches=[...tag.matchAll(new RegExp("(^|\\s)("+name+"\\s*=)","g"))];
   if(matches.length>1)abort("Duplicate "+name+" on Portal Button");
   if(!matches.length)return tag.slice(0,-1)+" "+name+"={"+newValue+"}>";
-  const start=matches[0].index;
-  let valueStart=start+matches[0][0].length;
+  const start=matches[0].index+matches[0][1].length;
+  let valueStart=start+matches[0][2].length;
   while(/\s/.test(tag[valueStart]))valueStart++;
   let end;
   if(tag[valueStart]==="{")end=matchingAttributeExpression(tag,valueStart);
