@@ -62,10 +62,23 @@ function alterPage(local, next) {
   const newRefresh=extract(next,freshStart,freshEnd,"Cloud routing registry reader");
   if (!result.includes(freshStart))
     result=replaceOnce(result,oldRefresh,newRefresh.trimEnd(),"Itinerary Master Cloud list refresh");
+  result=replaceOnce(result,
+    'import { reviewedPdfProgramme } from "@/lib/pdf-routing-review";',
+    'import { exactSavedBrochuresForPdf, reviewedPdfProgramme } from "@/lib/pdf-routing-review";',
+    "Saved Brochure PDF matching import");
+  const hookAnchor='  const portalBrochureEligible = isPortalBrochureCostingLink(record, selectedQuote, linkedPricingVersion);';
+  const hookLine='  const pdfSavedBrochureMatches = useMemo(() => exactSavedBrochuresForPdf(record, selectedProgramme, quotes, brochures, db.cities), [record, selectedProgramme, quotes, brochures, db.cities]);';
+  if (!result.includes(hookLine))
+    result=replaceOnce(result,hookAnchor,hookAnchor+"\n"+hookLine,"exact saved Brochure matches");
   const state='  const [pdfLoading, setPdfLoading] = useState(false);';
   const newState='  const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");\n  const [savingPdfRouting, setSavingPdfRouting] = useState(false);';
   if (!result.includes('const [pdfProgrammeCode, setPdfProgrammeCode]'))
     result=replaceOnce(result,state,state+"\n"+newState,"PDF routing review state");
+  if (!result.includes('    setPdfImportSummary(null);\n    setPdfProgrammeCode("");\n    setTab("plan");')){
+    result=replaceOnce(result,
+      '    setPdfImportSummary(null);\n    setTab("plan");',
+      '    setPdfImportSummary(null);\n    setPdfProgrammeCode("");\n    setTab("plan");',"PDF review Programme Code reset");
+  }
   if (!result.includes('setPdfProgrammeCode("");\n      setTab("plan");')){
     result=replaceOnce(result, '      setPdfImportSummary(parsed);\n      setTab("plan");',
       '      setPdfImportSummary(parsed);\n      setPdfProgrammeCode("");\n      setTab("plan");',"new PDF import reset");
@@ -75,6 +88,14 @@ function alterPage(local, next) {
   const handler=extract(next,handleStart,uploadStart,"reviewed routing handler");
   if (!result.includes('const saveReviewedPdfRouting = async () =>'))
     result=replaceOnce(result,uploadStart,handler+uploadStart,"PDF save-routing action");
+  const exactPanelStart='              {record.importIdentity?.startsWith("crm-pdf-review:") && record.programmeId && !record.brochureVersionId && (';
+  const exactPanelEnd='              <Field className="md:col-span-2" label={`Start City *${record.fieldSources?.startCity === "Programme" ? " · Programme" : " · Manual"}`}>';
+  if (!result.includes('Step 3 — Match the saved Brochure Costing')){
+    const panel=extract(next,exactPanelStart,exactPanelEnd,"exact saved Brochure matching panel");
+    if (result.split(exactPanelEnd).length!==2)
+      throw Error("STOP: Local Start City field differs; no files changed.");
+    result=result.replace(exactPanelEnd,panel+exactPanelEnd);
+  }
   const uiStart='               {record.importIdentity?.startsWith("crm-pdf-review:") && !record.programmeId && (';
   const uiEnd='              <Field className="md:col-span-3" label="Linked Programme">';
   const ui=extract(next,uiStart,uiEnd,"PDF routing review panel");
