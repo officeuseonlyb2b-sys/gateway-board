@@ -64,6 +64,8 @@ import {
   type ManualSectionKey,
 } from "@/lib/itineraries-store";
 import type { SavedProgram } from "@/lib/wizard/agents-store";
+import { getPrograms } from "@/lib/wizard/agents-store";
+import { verifyPdfAgainstCloudProgrammes, findUnverifiedPdfProgrammeHints } from "@/lib/pdf-existing-programme-match";
 import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
 import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
@@ -134,6 +136,13 @@ function ItineraryMasterPage() {
   const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfProgrammeCode, setPdfProgrammeCode] = useState("");
+  const [pdfProgrammeVerification, setPdfProgrammeVerification] = useState<{
+    status: "matched" | "ambiguous" | "not-found" | "local-hint" | "cloud-unavailable";
+    explanation: string;
+    programmeCode?: string;
+    programmeName?: string;
+    candidateCodes?: string[];
+  } | null>(null);
   const [savingPdfRouting, setSavingPdfRouting] = useState(false);
   const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
   const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
@@ -382,6 +391,7 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfProgrammeVerification(null);
     setPdfSourceFile(null);
     setPdfPricingReviewed(false);
     setPdfProgrammeCode("");
@@ -395,6 +405,7 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfProgrammeVerification(null);
     setPdfSourceFile(null);
     setPdfPricingReviewed(false);
     setPortalPreview(false);
@@ -536,6 +547,90 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  /**
+   * Brochure PDF does not necessarily print the Programme code. Resolve the
+   * source against an active saved CRM Cloud routing before filling identity.
+   * A local Brochure Programme is a hint only, never a trusted Cloud link.
+   */
+  const autoVerifyPdfProgramme = async (imported: ItineraryRecord): Promise<ItineraryRecord> => {
+    try {
+      const cloud = await listCloudRoutings();
+      const result = verifyPdfAgainstCloudProgrammes(imported, cloud, quotes);
+      if (result.status === "matched") {
+        const row = result.routing;
+        setProgrammes((items) => {
+          const next = [...items.filter((item) =>
+            item.id !== row.programme_id &&
+            item.code.trim().toUpperCase() !== row.programme_code.trim().toUpperCase()), result.programme];
+          return next.sort((a, b) => a.code.localeCompare(b.code));
+        });
+        setPdfProgrammeVerification({
+          status: "matched", explanation: result.explanation,
+          programmeCode: row.programme_code, programmeName: row.programme_name,
+        });
+        return {
+          ...imported,
+          code: row.programme_code,
+          programmeId: row.programme_id,
+          programmeCode: row.programme_code,
+          programmeName: row.programme_name,
+          routingFingerprint: row.routing_fingerprint,
+          cloudSyncStatus: "Cloud Synced",
+          cloudSyncedAt: row.updated_at,
+          cloudActive: true,
+          // Do not forge a local "manually saved Programme" action or
+          // assume imported PDF monetary data is an approved costing.
+          routingSnapshot: undefined,
+          fieldSources: { ...imported.fieldSources, code: "Programme" },
+        };
+      }
+      if (result.status === "ambiguous") {
+        setPdfProgrammeVerification({
+          status: "ambiguous", explanation: result.explanation,
+          candidateCodes: result.candidates.map((item) => item.code),
+        });
+        return imported;
+      }
+      const hints = findUnverifiedPdfProgrammeHints(imported, getPrograms(), quotes);
+      if (hints.length === 1) {
+        setPdfProgrammeVerification({
+          status: "local-hint",
+          explanation: "A locally saved Brochure Programme matches the name and every day-wise route, but it is not yet verified in the CRM Cloud registry. Sync the original Programme before publishing.",
+          programmeCode: hints[0].code, programmeName: hints[0].name,
+        });
+      } else {
+        setPdfProgrammeVerification({
+          status: "not-found",
+          explanation: result.explanation +
+            (hints.length > 1 ? " Multiple local Programmes share this route: " +
+              hints.map((item) => item.code).join(", ") + "." : ""),
+        });
+      }
+    } catch (error) {
+      setPdfProgrammeVerification({
+        status: "cloud-unavailable",
+        explanation: "CRM Cloud Programme lookup failed: " +
+          (error instanceof Error ? error.message : "Unknown registry error") +
+          ". PDF data is still available as a draft; no Programme identity was assumed.",
+      });
+    }
+    return imported;
+  };
+  const retryPdfProgrammeVerification = async () => {
+    if (pdfLoading || !record.importIdentity?.startsWith("crm-pdf-review:")) return;
+    setPdfLoading(true);
+    try {
+      const next = await autoVerifyPdfProgramme(record);
+      if (next.programmeId) {
+        setRecord(next);
+        setProgrammeSearch("");
+        toast.success("Saved CRM Programme linked automatically: " + next.programmeCode + " · " + next.programmeName + ". PDF prices still need independent approval.");
+      }
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
   const handlePdfCosting = async (file?: File) => {
     if (!file) return;
     setPdfLoading(true);
@@ -565,7 +660,7 @@ function ItineraryMasterPage() {
       if (creatingNew && !window.confirm("Import this PDF as a NEW itinerary draft? Your existing saved itinerary, Programme and Brochure Costing links remain unchanged.")) return;
       // PDF is untrusted content: never grant a canonical Programme link or Portal pricing approval.
       const base = creatingNew ? newItinerary(undefined, actor) : record;
-      const populated: ItineraryRecord = {
+      let populated: ItineraryRecord = {
         ...base, ...source, id: base.id,
         title: source.title || base.title,
         code: creatingNew ? "" : base.code,
@@ -581,6 +676,7 @@ function ItineraryMasterPage() {
           ...(!creatingNew && base.overview ? { overview: "Manual" as const } : {}),
         },
       };
+      populated = await autoVerifyPdfProgramme(populated);
       setRecord(populated);
       setHasSelection(false);
       setUploadedCosting(null);
@@ -592,7 +688,9 @@ function ItineraryMasterPage() {
       setPdfProgrammeCode("");
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-      toast.success("Brochure PDF auto-filled " + populated.days.length + " day(s) in Itinerary Builder. Review missing details, Overview and Banner.", { duration: 9000 });
+      toast.success("Brochure PDF imported " + populated.days.length + " day(s)." +
+        (populated.programmeId ? " Existing Programme " + populated.programmeCode + " verified and linked from CRM Cloud." : " Programme matching requires review.") +
+        " Overview, Banner and Brochure pricing approval remain separate.", { duration: 9000 });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Cannot read Brochure Costing PDF. Nothing was changed.");
     } finally {
@@ -1171,6 +1269,39 @@ function ItineraryMasterPage() {
                  </div>
                  {pdfImportSummary && (
                    <div className="mt-3 rounded-md border border-emerald-300 bg-white p-3" role="status">
+                 {pdfProgrammeVerification && (
+                   <div className={pdfProgrammeVerification.status === "matched"
+                       ? "mt-2 rounded-md border border-emerald-300 bg-emerald-50 p-2 text-xs text-emerald-900"
+                       : "mt-2 rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950"} role="status">
+                     <strong>{pdfProgrammeVerification.status === "matched"
+                       ? "Existing Brochure Programme verified from CRM Cloud"
+                       : pdfProgrammeVerification.status === "local-hint"
+                         ? "Saved Brochure Programme found locally — Cloud verification needed"
+                         : "Brochure Programme requires verification"}</strong>
+                     {pdfProgrammeVerification.programmeCode && (
+                       <p className="mt-1 font-semibold">{pdfProgrammeVerification.programmeCode} · {pdfProgrammeVerification.programmeName}</p>
+                     )}
+                     <p className="mt-1">{pdfProgrammeVerification.explanation}</p>
+                     {pdfProgrammeVerification.candidateCodes?.length ? (
+                       <p className="mt-1">Matching codes: {pdfProgrammeVerification.candidateCodes.join(", ")}</p>
+                     ) : null}
+                     {pdfProgrammeVerification.status !== "matched" && (
+                       <div className="mt-2 flex flex-wrap gap-2">
+                         <Button type="button" variant="outline" className="h-7 bg-white text-xs"
+                           disabled={pdfLoading} onClick={() => void retryPdfProgrammeVerification()}>
+                           Recheck saved CRM Programme
+                         </Button>
+                         {pdfProgrammeVerification.status === "local-hint" && pdfProgrammeVerification.programmeCode && (
+                           <Button type="button" variant="outline" className="h-7 bg-white text-xs"
+                             onClick={() => setPdfProgrammeCode(pdfProgrammeVerification.programmeCode || "")}>
+                             Use suggested code for routing review
+                           </Button>
+                         )}
+                       </div>
+                     )}
+                   </div>
+                 )}
+
                      <p className="text-xs font-bold text-emerald-800">PDF Imported: {pdfImportSummary.fileName} · {record.days.length} days · {record.inclusions.length} inclusions · {record.exclusions.length} exclusions · {record.notes.length} optional/note items</p>
                      <p className="mt-1 text-xs text-slate-600">Details are filled below as an unsaved draft. A PDF never imports an approved Brochure price or Portal approval.</p>
                      <p className="mt-1 text-xs text-slate-600">Day descriptions are filled only when the exact city and tour title match an active Destination &amp; Tours Master description. Unavailable descriptions remain blank for review.</p>
