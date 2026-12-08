@@ -67,6 +67,7 @@ import type { SavedProgram } from "@/lib/wizard/agents-store";
 import { listExplicitlySavedRoutingProgrammes } from "@/lib/itineraries-store";
 import { createItineraryPdf, itineraryPdfFilename, type ItineraryPdfMode } from "@/lib/itinerary-pdf";
 import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBrochureApprovalQueue, publishItineraryToPortal, persistReviewedPdfBrochureVersion, submitPortalBrochureSnapshot, type PortalApprovalQueueItem, type PortalSnapshotStatus } from "@/lib/portal-publication";
+import { publishedPortalDestination } from "@/lib/portal-destination";
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
@@ -434,6 +435,19 @@ function ItineraryMasterPage() {
       await saveItinerary(published);
       setRecord(published); setRecords((current) => current.map((item) => item.id === published.id ? published : item));
       toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}`);
+      // Navigate only after the protected backend confirms a published package
+      // and the local itinerary publication receipt is saved. Never follow an
+      // arbitrary URL from the response or redirect an unapproved draft.
+      const portalUrl = publishedPortalDestination(
+        receipt,
+        import.meta.env.VITE_PUBLIC_PORTAL_ORIGIN,
+        window.location.origin,
+      );
+      if (portalUrl) {
+        window.location.assign(portalUrl);
+      } else {
+        toast.info("Package published. Configure VITE_PUBLIC_PORTAL_ORIGIN to open the published package automatically.");
+      }
     } catch (error) { toast.error(error instanceof Error ? error.message : "Portal publication failed; nothing was reported as published."); }
     finally { setPublishingPortal(false); }
   };
