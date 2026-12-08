@@ -12,6 +12,79 @@ export type PdfCostingDraft = {
 };
 
 type PdfLine = { page: number; x: number; y: number; text: string };
+
+/** Values from a draft review are evidence only, never Brochure approval. */
+export type PdfSourcePrice = {
+  source: "CRM Quotation Review PDF";
+  category: "Transport" | "Miscellaneous" | "Meals";
+  item: string;
+  priceBasis: string;
+  sellingPrice: number;
+  currency: "INR";
+  verified: false;
+  publishingEligible: false;
+};
+
+function currencyValue(fragments: readonly PdfQuoteFragment[], page: number, xMin: number, xMax: number, y: number): number | null {
+  const values = fragments.filter((fragment) =>
+    fragment.page === page && fragment.x >= xMin && fragment.x < xMax &&
+    Math.abs(fragment.y - y) < 4)
+    .sort((a, b) => a.x - b.x).map((fragment) => clean(fragment.text)).join("");
+  const match = values.match(/(?:₹|Rs\\.?\\s*)([\\d,]+(?:\\.\\d{1,2})?)/i);
+  if (!match) return null;
+  const amount = Number(match[1].replace(/,/g, ""));
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
+
+function extractSourceSellingPrices(fragments: readonly PdfQuoteFragment[]): PdfSourcePrice[] {
+  const prices: PdfSourcePrice[] = [];
+  const add = (category: PdfSourcePrice["category"], item: string, priceBasis: string, amount: number | null) => {
+    if (amount === null) return;
+    prices.push({
+      source: "CRM Quotation Review PDF", category, item,
+      priceBasis, sellingPrice: amount, currency: "INR",
+      verified: false, publishingEligible: false,
+    });
+  };
+  // Original CRM landscape quote-review layout (842pt wide).
+  // Capture only FINAL SELLING TOTAL columns, never supplier base/markup/GST.
+  const transport = quotePdfLines(fragments.filter((f) =>
+    f.page === 2 && f.x >= 30 && f.x < 112 && f.y >= 50 && f.y < 115))
+    .filter((line) => /^Option\\s+\\d+$/i.test(line.text));
+  for (const option of transport) {
+    const vehicle = quotePdfLines(fragments.filter((f) =>
+      f.page === 2 && f.x >= 114 && f.x < 478 && Math.abs(f.y - option.y) < 4))
+      .map((line) => line.text).join(" ").trim();
+    const pax = quotePdfLines(fragments.filter((f) =>
+      f.page === 2 && f.x >= 478 && f.x < 535 && Math.abs(f.y - option.y) < 4))
+      .map((line) => line.text).join(" ").trim();
+    if (!vehicle || !pax) continue;
+    add("Transport", option.text + " — " + vehicle, "Vehicle total · applicable pax " + pax,
+      currencyValue(fragments, 2, 757, 839, option.y));
+  }
+  const miscellaneous = quotePdfLines(fragments.filter((f) =>
+    f.page === 2 && f.x >= 75 && f.x < 295 && f.y >= 135 && f.y < 190));
+  for (const item of miscellaneous) {
+    const label = item.text.trim();
+    if (!/^(Water|Welcome\\s+kit)$/i.test(label)) continue;
+    const basis = quotePdfLines(fragments.filter((f) =>
+      f.page === 2 && f.x >= 295 && f.x < 535 && Math.abs(f.y - item.y) < 4))
+      .map((line) => line.text).join(" ").trim();
+    add("Miscellaneous", label, basis || "As printed on quotation",
+      currencyValue(fragments, 2, 765, 839, item.y));
+  }
+  const mealRows = quotePdfLines(fragments.filter((f) =>
+    f.page === 4 && f.x >= 30 && f.x < 265 && f.y >= 280 && f.y < 327));
+  const perPerson = mealRows.find((row) => /^FINAL\\s+MEALS\\s+PRICE\\s+PP$/i.test(row.text));
+  if (perPerson) {
+    add("Meals", "Optional lunches", "Per person · optional",
+      currencyValue(fragments, 4, 660, 722, perPerson.y));
+    add("Meals", "Included dinners", "Per person · included",
+      currencyValue(fragments, 4, 724, 790, perPerson.y));
+  }
+  return prices;
+}
+
 const clean = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
 const unique = (values: string[]) => [...new Set(values.map(clean).filter(Boolean))];
 
@@ -190,8 +263,10 @@ export function parseBrochureCostingPdfFragments(
     ...paragraphs(fragments, 7, 68, 820, 95, 193),
   ]);
 
+  const extractedPrices = extractSourceSellingPrices(fragments);
   const warnings: string[] = [];
   if (isDraft) warnings.push("This is a Draft Final Quotation Review, not approved Brochure Costing.");
+  if (extractedPrices.length) warnings.push(extractedPrices.length + " reference selling-price rows were extracted (transport, meals, miscellaneous). They are review-only and cannot become Portal prices.");
   const unselectedHotels = [...hotelSelectionByDay.values()].filter((name) => /^Not selected$/i.test(name)).length;
   if (unselectedHotels) warnings.push(unselectedHotels + " night(s) show 'Not selected' hotel in this PDF.");
   if (missingHotels) warnings.push("Brochure hotel rate validity needs verification for " + missingHotels + " night(s).");
@@ -236,7 +311,7 @@ export function parseBrochureCostingPdfFragments(
     notes: noteItems,
     importIdentity: quoteNumber ? "crm-pdf-review:" + quoteNumber.toLocaleLowerCase() : undefined,
     importWarnings: warnings,
-    sourcePricing: [{ source: "Quotation Review PDF", status: "Review only — prices NOT verified or authorised for Portal publication" }],
+    sourcePricing: extractedPrices,
     fieldSources: {
       title: "PDF", nights: "PDF", daysCount: "PDF", startCity: "PDF",
       endCity: "PDF", route: "PDF", days: "PDF", inclusions: "PDF",
