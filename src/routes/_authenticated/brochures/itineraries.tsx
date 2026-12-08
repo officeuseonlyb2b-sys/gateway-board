@@ -34,7 +34,7 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
-import { reviewedPdfProgramme } from "@/lib/pdf-routing-review";
+import { exactSavedBrochuresForPdf, reviewedPdfProgramme } from "@/lib/pdf-routing-review";
 import { listCloudRoutings, syncRoutingToCloud, toCloudProgramme } from "@/lib/crm-routing-registry";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
@@ -294,6 +294,7 @@ function ItineraryMasterPage() {
   const selectedQuote = quotes.find((quote) => quote.id === record.costingQuoteId) ||
     (linkedPricingVersion ? quotes.find((quote) => quote.id === linkedPricingVersion.source_quote_id) : undefined);
   const portalBrochureEligible = isPortalBrochureCostingLink(record, selectedQuote, linkedPricingVersion);
+  const pdfSavedBrochureMatches = useMemo(() => exactSavedBrochuresForPdf(record, selectedProgramme, quotes, brochures, db.cities), [record, selectedProgramme, quotes, brochures, db.cities]);
   const publishedPricingVersions = brochures.filter(
     (version) => version.status !== "Draft" && version.programme_id === record.programmeId &&
       (!record.routingFingerprint || !version.route_fingerprint || version.route_fingerprint === record.routingFingerprint),
@@ -1070,6 +1071,31 @@ function ItineraryMasterPage() {
                 </select>
                 <span className="mt-1 block text-[10px] text-slate-500">{record.programmeId && !compatiblePricingVersions.length ? "No finalized Brochure Costing available for this Programme. Complete and save its Final Pricing Snapshot first." : "Select the exact immutable pricing version; pricing is never recalculated here."}</span>
               </Field>
+              {record.importIdentity?.startsWith("crm-pdf-review:") && record.programmeId && !record.brochureVersionId && (
+                <div className="md:col-span-6 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs">
+                  <strong className="text-amber-900">Step 3 — Match the saved Brochure Costing</strong>
+                  {pdfSavedBrochureMatches.length ? (
+                    <div className="mt-2 space-y-2">
+                      <p>Only exact query, saved source-quote hash and canonical route matches are shown below. PDF service totals remain reference-only.</p>
+                      {pdfSavedBrochureMatches.map(({ quote, version }) => (
+                        <div key={version.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-white p-2">
+                          <span>{quote.display_number || quote.quote_number} · Brochure V{version.version} · {brochurePricingCoverage(version).readiness}</span>
+                          <Button size="sm" variant="outline" onClick={() => setRecord((current) => ({
+                            ...current,
+                            costingQuoteId: quote.id, costingVersion: quote.version,
+                            brochureId: version.brochure_id, brochureVersionId: version.id,
+                            pricingValidity: { from: version.validity_from, till: version.validity_till },
+                            pricingCoverage: { readiness: brochurePricingCoverage(version).readiness, warnings: [...version.validation_errors, ...(version.coverage_warnings || [])] },
+                            portalSnapshot: undefined, portalPublication: undefined,
+                          }))}>Link verified saved Brochure</Button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-1">No exact finalized Brochure Costing matches this PDF query and saved Programme route. The imported service prices are not a complete approved package rate. Complete/verify the CRM Brochure Costing separately; the itinerary remains saveable.</p>
+                  )}
+                </div>
+              )}
               <Field className="md:col-span-2" label={`Start City *${record.fieldSources?.startCity === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.startCity} onChange={(event) => update("startCity", event.target.value)} /></Field>
               <Field className="md:col-span-2" label={`End City *${record.fieldSources?.endCity === "Programme" ? " · Programme" : " · Manual"}`}><Input className={inputClass} value={record.endCity} onChange={(event) => update("endCity", event.target.value)} /></Field>
               <Field className="md:col-span-1" label="Popular"><select className="h-9 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.popular ? "yes" : "no"} onChange={(event) => update("popular", event.target.value === "yes")}><option value="yes">Yes</option><option value="no">No</option></select></Field>
