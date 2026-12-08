@@ -202,14 +202,29 @@ function ItineraryMasterPage() {
     return () => { active = false; };
   }, [authLifecycle.employee?.auth_user_id]);
 
-  // Itinerary Builder links only the canonical records explicitly persisted by
-  // Itinerary Master; the analytics catalogue must never masquerade as a
-  // saved routing source.
+  // Only explicitly saved local Itinerary Master routings or Cloud Registry
+  // routings are eligible. The broad analytics Programme cache is excluded.
   useEffect(() => {
     let active = true;
-    const refresh = () => listExplicitlySavedRoutingProgrammes()
-      .then((items) => active && setProgrammes(items))
-      .catch((error: unknown) => active && toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings."));
+    const refresh = async () => {
+      try {
+        const local = await listExplicitlySavedRoutingProgrammes();
+        const cloud = await listCloudRoutings().catch((error: unknown) => {
+          console.warn("[Itinerary Builder] Cloud routing registry unavailable; only local saved routings displayed.", error);
+          return [];
+        });
+        const merged = new Map(local.map((programme) => [programme.id, programme]));
+        for (const row of cloud) {
+          const programme = toCloudProgramme(row);
+          for (const [id, item] of merged)
+            if (item.code.trim().toUpperCase() === programme.code.trim().toUpperCase() && id !== programme.id) merged.delete(id);
+          merged.set(programme.id, programme);
+        }
+        if (active) setProgrammes([...merged.values()].sort((left, right) => left.code.localeCompare(right.code)));
+      } catch (error) {
+        if (active) toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings.");
+      }
+    };
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { active = false; window.removeEventListener("focus", refresh); };
