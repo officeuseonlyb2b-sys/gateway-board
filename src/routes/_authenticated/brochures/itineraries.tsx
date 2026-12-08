@@ -141,6 +141,7 @@ function ItineraryMasterPage() {
     explanation: string;
     programmeCode?: string;
     programmeName?: string;
+    localProgrammeId?: string;
     candidateCodes?: string[];
   } | null>(null);
   const [savingPdfRouting, setSavingPdfRouting] = useState(false);
@@ -597,6 +598,7 @@ function ItineraryMasterPage() {
           status: "local-hint",
           explanation: "A locally saved Brochure Programme matches the name and every day-wise route, but it is not yet verified in the CRM Cloud registry. Sync the original Programme before publishing.",
           programmeCode: hints[0].code, programmeName: hints[0].name,
+          localProgrammeId: hints[0].id,
         });
       } else {
         setPdfProgrammeVerification({
@@ -626,6 +628,104 @@ function ItineraryMasterPage() {
         setProgrammeSearch("");
         toast.success("Saved CRM Programme linked automatically: " + next.programmeCode + " · " + next.programmeName + ". PDF prices still need independent approval.");
       }
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  /**
+   * Explicitly sync an ALREADY SAVED local Brochure Programme, retaining its
+   * ID/code/routing. Never infer an approved rate from the source PDF.
+   * Server permits this registry mutation only for an authorised Super Admin.
+   */
+  const syncSavedLocalBrochureProgramme = async () => {
+    if (pdfLoading || pdfProgrammeVerification?.status !== "local-hint" ||
+        !pdfProgrammeVerification.localProgrammeId) return;
+    const saved = getPrograms().find((item) =>
+      item.id === pdfProgrammeVerification.localProgrammeId &&
+      item.status === "Active" &&
+      item.code === pdfProgrammeVerification.programmeCode);
+    if (!saved || !findUnverifiedPdfProgrammeHints(record, [saved], quotes)
+        .some((item) => item.id === saved.id))
+      return toast.error("The saved local Brochure Programme was changed. Recheck matching before syncing.");
+    const fingerprint = programmeRoutingFingerprint(saved);
+    if (!fingerprint) return toast.error("Original Brochure Programme routing is incomplete.");
+    if (!window.confirm("Verify and sync the EXISTING saved Brochure Programme " +
+        saved.code + " · " + saved.name + " to CRM Cloud? Its code and ID will be reused. " +
+        "This does not approve or publish any PDF selling prices.")) return;
+    setPdfLoading(true);
+    try {
+      const existing = await listCloudRoutings(true, true);
+      if (existing.some((item) =>
+        item.programme_id === saved.id ||
+        item.programme_code.toUpperCase() === saved.code.toUpperCase())) {
+        const verified = verifyPdfAgainstCloudProgrammes(record, existing, quotes);
+        if (verified.status !== "matched")
+          throw new Error("The Programme already has a Cloud identity with different routing/ownership. Reconcile the existing Programme instead of overwriting it.");
+        const linked = await autoVerifyPdfProgramme(record);
+        setRecord(linked);
+        setProgrammeSearch("");
+        toast.success("Existing CRM Cloud Programme verified and linked. No duplicate was created.");
+        return;
+      }
+      const existingItinerary = records.find((item) =>
+        item.id !== record.id &&
+        (item.programmeId === saved.id ||
+         (item.code?.trim().toUpperCase() === saved.code.toUpperCase() && item.routingSnapshot)));
+      if (existingItinerary)
+        throw new Error("An existing local Itinerary Master record owns this Programme. Sync that original routing from Itinerary Master first; no duplicate was created.");
+      const now = new Date().toISOString();
+      const next: ItineraryRecord = {
+        ...record,
+        code: saved.code,
+        programmeId: saved.id,
+        programmeCode: saved.code,
+        programmeName: saved.name,
+        routingFingerprint: fingerprint,
+        routingSnapshot: {
+          programmeId: saved.id,
+          programmeCode: saved.code,
+          programmeName: saved.name,
+          startCity: saved.departure_city || record.startCity,
+          endCity: saved.ending_city || record.endCity,
+          nights: saved.nights,
+          daysCount: saved.days,
+          routingSummary: saved.routing_summary || record.route,
+          routingFingerprint: fingerprint,
+          routing: saved.routing,
+          sourceQuotationId: "",
+          sourceType: "manual",
+          savedAt: now,
+        },
+        status: "Routing Saved",
+        cloudSyncStatus: "Local Saved",
+        updatedAt: now, updatedBy: actor,
+        fieldSources: { ...record.fieldSources, code: "Programme" },
+      };
+      const cloudRow = await syncRoutingToCloud(next);
+      if (!cloudRow.active || cloudRow.deleted_at ||
+          cloudRow.programme_id !== saved.id ||
+          cloudRow.programme_code !== saved.code.toUpperCase() ||
+          cloudRow.routing_fingerprint !== fingerprint)
+        throw new Error("CRM Cloud did not confirm the exact existing Programme identity.");
+      const confirmed: ItineraryRecord = {
+        ...next, cloudSyncStatus: "Cloud Synced",
+        cloudSyncedAt: cloudRow.updated_at, cloudActive: true,
+      };
+      await saveItinerary(confirmed, { replaceRoutingSnapshot: true });
+      setRecord(confirmed);
+      setRecords((items) => [confirmed, ...items.filter((item) => item.id !== confirmed.id)]);
+      setProgrammes((items) => [...items.filter((item) => item.id !== saved.id), toCloudProgramme(cloudRow)]);
+      setHasSelection(true);
+      setProgrammeSearch("");
+      setPdfProgrammeVerification({
+        status: "matched",programmeCode: cloudRow.programme_code,
+        programmeName: cloudRow.programme_name,
+        explanation: "Existing saved Brochure Programme was explicitly verified and synced to CRM Cloud. Selling prices remain reference-only until independent approval.",
+      });
+      toast.success("Original saved Brochure Programme " + saved.code + " synced and linked. No new Programme was invented.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not verify/sync the saved Brochure Programme. Nothing was claimed as published.");
     } finally {
       setPdfLoading(false);
     }
@@ -1291,10 +1391,10 @@ function ItineraryMasterPage() {
                            disabled={pdfLoading} onClick={() => void retryPdfProgrammeVerification()}>
                            Recheck saved CRM Programme
                          </Button>
-                         {pdfProgrammeVerification.status === "local-hint" && pdfProgrammeVerification.programmeCode && (
-                           <Button type="button" variant="outline" className="h-7 bg-white text-xs"
-                             onClick={() => setPdfProgrammeCode(pdfProgrammeVerification.programmeCode || "")}>
-                             Use suggested code for routing review
+                         {pdfProgrammeVerification.status === "local-hint" && pdfProgrammeVerification.localProgrammeId && (
+                           <Button type="button" className="h-7 text-xs"
+                             disabled={pdfLoading} onClick={() => void syncSavedLocalBrochureProgramme()}>
+                             Verify & Sync Existing Brochure Programme
                            </Button>
                          )}
                        </div>
