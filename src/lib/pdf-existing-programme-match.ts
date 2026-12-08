@@ -8,6 +8,9 @@
  */
 import type { ItineraryRecord } from "@/lib/itineraries-store";
 import type { SavedQuote } from "@/lib/quotes-store";
+import type { DraftRecord } from "@/lib/drafts-store";
+import type { QuoteDraft } from "@/lib/wizard/types";
+import type { RouteCityReference } from "@/lib/programme-routing-identity";
 import type { SavedProgram, ProgramRoutingRow } from "@/lib/wizard/agents-store";
 import type { CloudRouting } from "@/lib/crm-routing-registry";
 
@@ -115,6 +118,81 @@ export function findUnverifiedPdfProgrammeHints(
     byCode.set(programme.code.trim().toUpperCase(),{id:programme.id,code:programme.code,name:programme.name});
   }
   return [...byCode.values()].sort((a,b)=>a.code.localeCompare(b.code));
+}
+
+export type BrochureSourceIdentityHint = {
+  id?: string;
+  code: string;
+  name: string;
+  origin: "Saved Brochure Costing" | "Brochure Costing Draft";
+};
+
+function sameBrochureDraftRoute(
+  record: ItineraryRecord,
+  draft: QuoteDraft,
+  cities: readonly RouteCityReference[],
+): boolean {
+  if (draft.nights !== record.nights || record.daysCount !== draft.nights + 1 ||
+      !Array.isArray(draft.routing)) return false;
+  const names=new Map(cities.map(city=>[city.id,city.name]));
+  const city=(id: string|undefined) => names.get(id||"") || id || "";
+  const routes=draft.routing
+    .filter(day=>day.day>0&&!day.is_day_zero)
+    .sort((a,b)=>a.day-b.day);
+  if(routes.length!==record.daysCount)return false;
+  const pdf=[...record.days].sort((a,b)=>a.day-b.day);
+  return routes.every((day,index)=>{
+    const dayPdf=pdf[index];
+    if(!dayPdf || dayPdf.day!==day.day) return false;
+    const starts=city(day.from_city || (index===0
+      ? draft.tour_start_city || draft.departure_city : routes[index-1]?.city_id));
+    const destinations=day.to_city_ids?.length
+      ? day.to_city_ids.map(city)
+      : [city(day.to_city_id || (day.to_city !== "Departure" ? day.to_city : "") || day.city_id)];
+    const candidate=consecutive([starts,...destinations]);
+    const pdfPath=consecutive(splitPdfRouteCities(dayPdf.route || ""));
+    if(candidate.length!==pdfPath.length ||
+        !candidate.length || !candidate.every((item,i)=>equals(item,pdfPath[i])))return false;
+    const stay=day.overnight ? city(day.city_id) : "";
+    return tidy(stay)===tidy(dayPdf.overnightCity);
+  });
+}
+
+/**
+ * Brochure Costing itself retains Programme code/name/id even when the
+ * printed PDF omits them. These records give user-visible identity hints;
+ * only the Cloud registry can turn a hint into an authorised Programme link.
+ */
+export function findBrochureCostingSourceHints(
+  record: ItineraryRecord,
+  quotes: readonly SavedQuote[],
+  drafts: readonly DraftRecord[],
+  cities: readonly RouteCityReference[],
+): BrochureSourceIdentityHint[] {
+  if (!record.importIdentity?.startsWith("crm-pdf-review:")) return [];
+  const hints=new Map<string,BrochureSourceIdentityHint>();
+  for(const quote of quotes){
+    const draft=quote.draft_snapshot;
+    const source=quote.brochure_source;
+    if(!draft || draft.query_type!=="Brochure" || !source?.programme_code ||
+        !source.programme_name || !equals(source.programme_name,record.title) ||
+        !sameBrochureDraftRoute(record,draft,cities))continue;
+    const code=source.programme_code.trim().toUpperCase();
+    hints.set(code,{id:source.programme_id,code,name:source.programme_name,origin:"Saved Brochure Costing"});
+  }
+  for(const item of drafts){
+    const draft=item.wizard_state;
+    if(draft.query_type!=="Brochure" || !equals(draft.program_name,record.title) ||
+        !sameBrochureDraftRoute(record,draft,cities))continue;
+    const code=(draft.program_mode==="new"
+      ? draft.new_program_code || draft.program_code
+      : draft.program_code || draft.new_program_code)?.trim().toUpperCase();
+    if(!code)continue;
+    if(!hints.has(code))hints.set(code,{
+      id:draft.program_id,code,name:draft.program_name,origin:"Brochure Costing Draft",
+    });
+  }
+  return [...hints.values()].sort((a,b)=>a.code.localeCompare(b.code));
 }
 
 export function verifyPdfAgainstCloudProgrammes(
