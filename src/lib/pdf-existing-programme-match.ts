@@ -182,14 +182,17 @@ export function findBrochureCostingSourceHints(
   }
   for(const item of drafts){
     const draft=item.wizard_state;
-    if(draft.query_type!=="Brochure" || !equals(draft.program_name,record.title) ||
+    const brochureName=draft.program_mode==="new"
+      ? draft.new_program_name || draft.program_name
+      : draft.program_name;
+    if(draft.query_type!=="Brochure" || !equals(brochureName,record.title) ||
         !sameBrochureDraftRoute(record,draft,cities))continue;
     const code=(draft.program_mode==="new"
       ? draft.new_program_code || draft.program_code
       : draft.program_code || draft.new_program_code)?.trim().toUpperCase();
     if(!code)continue;
     if(!hints.has(code))hints.set(code,{
-      id:draft.program_id,code,name:draft.program_name,origin:"Brochure Costing Draft",
+      id:draft.program_id,code,name:brochureName,origin:"Brochure Costing Draft",
     });
   }
   return [...hints.values()].sort((a,b)=>a.code.localeCompare(b.code));
