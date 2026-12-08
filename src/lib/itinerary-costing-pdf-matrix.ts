@@ -57,13 +57,20 @@ export function isCompactMatrixBrochurePdf(fragments: readonly PdfQuoteFragment[
     .replace(/[^a-z0-9]/g, "");
   if (head.includes("commercialpackagematrix")) return true;
 
-  // Equivalent, newer 3-page export headers sometimes omit the exact matrix
-  // caption but keep this specific Standard Hotel Mode arrangement.
+  // Equivalent three-page exports can omit the exact Matrix caption.
+  // In that case, also require a Land Services table on page one so we do
+  // not misclassify a legacy quotation with the same hotel-mode subtitle.
   const numPages = Math.max(0, ...fragments.map((item) => item.page));
+  const landHead = pageOne
+    .filter((f) => f.x >= 20 && f.x < 230 && f.y >= 350 && f.y < 393)
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+    .map((item) => clean(item.text)).join("")
+    .toLowerCase().replace(/[^a-z0-9]/g, "");
   return numPages <= 3 &&
     head.includes("standardhotelmode") &&
-    head.includes("landservices") &&
-    head.includes("brochurerate");
+    head.includes("brochurerate") &&
+    landHead.includes("landservices") &&
+    landHead.includes("daywisel");
 }
 
 export function parseCompactMatrixBrochurePdf(
