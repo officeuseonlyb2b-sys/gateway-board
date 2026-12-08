@@ -135,8 +135,8 @@ export function parseCompactMatrixBrochurePdf(
   // Final package price per person: 4 hotel options × SGL/DBL/TRP ×
   // every exact pax/vehicle row. Supplier base and markup cells are ignored.
   const packageBands = [
-    { hotel: "Option A · Excellent Budget", prices: [[348,370],[370,388],[388,406]] },
-    { hotel: "Option B · 3 Star", prices: [[487,510],[510,527],[527,545]] },
+    { hotel: "Option A · Excellent Budget", prices: [[348,370],[370,387.5],[387.5,406]] },
+    { hotel: "Option B · 3 Star", prices: [[487,509],[509,527],[527,545]] },
     { hotel: "Option C · 3 Star Deluxe", prices: [[627,648],[648,665],[665,684]] },
     { hotel: "Option D · 4 Star", prices: [[766,787],[787,805],[805,831]] },
   ] as const;
