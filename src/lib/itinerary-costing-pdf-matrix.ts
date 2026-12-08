@@ -42,11 +42,28 @@ function value(fragments: readonly PdfQuoteFragment[], page: number, x1: number,
  * on page 1, a continued hotel/meals table on page 2, and optionals/notes on
  * page 3. This must not be parsed using the old seven-page template offsets. */
 export function isCompactMatrixBrochurePdf(fragments: readonly PdfQuoteFragment[]): boolean {
-  const pageOne = lines(fragments.filter((f) => f.page === 1)).map((line) => line.text).join(" ");
-  return /Final\s+Quotation\s+Review/i.test(pageOne) &&
-    /Commercial\s+Package\s+Matrix/i.test(pageOne) &&
-    /Land\s+Services/i.test(pageOne) &&
-    /Day-wise\s+Land\s+Services\s+Pricing\s+Review/i.test(pageOne);
+  // PDF.js often supplies each heading word, or even every glyph, as a
+  // separate text item. An entire-page line matcher can also merge unrelated
+  // columns on the same baseline. Recognise the export by its page-1 heading
+  // instead of requiring four contiguous strings across distant tables.
+  const pageOne = fragments.filter((f) => f.page === 1);
+  if (!pageOne.length) return false;
+  const head = pageOne
+    .filter((f) => f.x >= 14 && f.x < 205 && f.y >= 22 && f.y < 120)
+    .sort((a, b) => a.y - b.y || a.x - b.x)
+    .map((item) => clean(item.text))
+    .join("")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+  if (head.includes("commercialpackagematrix")) return true;
+
+  // Equivalent, newer 3-page export headers sometimes omit the exact matrix
+  // caption but keep this specific Standard Hotel Mode arrangement.
+  const numPages = Math.max(0, ...fragments.map((item) => item.page));
+  return numPages <= 3 &&
+    head.includes("standardhotelmode") &&
+    head.includes("landservices") &&
+    head.includes("brochurerate");
 }
 
 export function parseCompactMatrixBrochurePdf(

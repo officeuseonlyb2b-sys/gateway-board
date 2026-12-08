@@ -158,16 +158,17 @@ export function parseBrochureCostingPdfFragments(
   fragments: readonly PdfQuoteFragment[],
   fileName: string,
 ): PdfCostingDraft {
+  // Detect the newer 3-page Commercial Package Matrix FIRST. Its PDF.js
+  // text flow differs from legacy seven-page quotation reviews; generic
+  // line validation and page-four routing must never intercept it.
+  if (isCompactMatrixBrochurePdf(fragments)) return parseCompactMatrixBrochurePdf(fragments, fileName);
+
   const lines = quotePdfLines(fragments);
   const allText = lines.map((line) => line.text).join(" ");
   if (!/Final Quotation Review/i.test(allText) || !/Trip Information/i.test(allText))
     throw new Error("Please upload a CRM 'Final Quotation Review' Brochure Costing PDF. This file is not a recognized CRM costing review.");
   if (!/Brochure Rate|Brochure Rates|Brochure\s+Costing|B2B Brochure/i.test(allText))
     throw new Error("This PDF does not contain recognizable Brochure Costing information.");
-
-  // Newer Standard Hotel Mode exports are compact three-page matrices. Use
-  // their own layout parser; the old seven-page offsets remain unchanged.
-  if (isCompactMatrixBrochurePdf(fragments)) return parseCompactMatrixBrochurePdf(fragments, fileName);
 
   const page1 = fragments.filter((item) => item.page === 1);
   const textNear = (page: readonly PdfQuoteFragment[], xMin: number, xMax: number, yMin: number, yMax: number) =>
