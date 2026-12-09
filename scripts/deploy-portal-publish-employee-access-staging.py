@@ -74,11 +74,12 @@ def preflight()->tuple[str,str]:
                         "SELECT current_database();"])
     if current_db!=DATABASE:
         raise RuntimeError("STOP: Wrong database; refusing function deployment")
-    if '"publish-portal-package"' not in MAIN.read_text():
-        raise RuntimeError("STOP: Publisher is not in existing staging Edge router")
+    if ("publish-portal-package" not in MAIN.read_text() or
+        MAIN.read_text().count("publish-portal-package") != 1):
+        raise RuntimeError("STOP: Publisher route must be uniquely registered in staging Edge router")
     auth=(FUNCTIONS/"_shared/employee-auth.ts").read_text()
-    if 'export async function requireActiveEmployee' not in auth or
-       'activeEmployee(employee)' not in auth:
+    if ('export async function requireActiveEmployee' not in auth or
+        'activeEmployee(employee)' not in auth):
         raise RuntimeError("STOP: Existing CRM linked-employee authorization helper differs")
     proposed=source_path.read_text()
     check_source(proposed)
