@@ -157,6 +157,12 @@ if(!ui.includes("submitPdfBrochurePricing") || !ui.includes("pdfPriceRows.length
  throw new Error("PDF pricing UI verification failed.");
 update(route,ui);
 
+// An explicit preflight validates EVERY source anchor without changing a file.
+if (process.env.CRM_PDF_INSTALL_PREFLIGHT_ONLY === "1") {
+  console.log("PASS: No-write installer preflight; compatible source patches: " + [...result.keys()].join(", "));
+  process.exit(0);
+}
+
 // Validate source patches completely before writing ANY file.
 for(const [p,newContent] of result){
  if(!newContent||newContent.length<100)throw new Error("Invalid updated source: "+p);
