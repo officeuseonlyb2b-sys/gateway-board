@@ -66,11 +66,11 @@ def updated_main(text: str) -> str:
 def publication_router(text: str, name: str, service: str) -> tuple[int,int,str]:
     """Locate only the named router in either actual (4-space) Traefik YAML
     or the older indentation variant; never match an unrelated router."""
-    header = re.search(r"(?m)^[ \\t]+"
-        + re.escape(name) + r":[ \\t]*$", text)
+    header = re.search(r"(?m)^[ \t]+"
+        + re.escape(name) + r":[ \t]*$", text)
     if not header:
         raise RuntimeError(f"Expected {name} router not found in staging configuration")
-    service_pattern = r"(?m)^[ \\t]+service:[ \\t]*" + re.escape(service) + r"[ \\t]*$"
+    service_pattern = r"(?m)^[ \t]+service:[ \t]*" + re.escape(service) + r"[ \t]*$"
     closing = re.search(service_pattern, text[header.end():])
     if not closing:
         raise RuntimeError(f"Expected {name} service {service} not found")
@@ -78,7 +78,7 @@ def publication_router(text: str, name: str, service: str) -> tuple[int,int,str]
     end = header.end() + closing.start()
     block = text[start:end]
     # Stop if another sibling router section starts before this service.
-    if re.search(r"(?m)^[ ]{4,6}[a-z][a-z0-9-]+:[ \\t]*$", block[header.end()-start:]):
+    if re.search(r"(?m)^[ ]{4,6}[a-z][a-z0-9-]+:[ \t]*$", block[header.end()-start:]):
         raise RuntimeError(f"Unexpected router nesting for {name}")
     return start, end, block
 
@@ -88,8 +88,8 @@ def updated_bridge(text: str) -> str:
     old = "Path(`/functions/v1/upload-reviewed-brochure-pdf`)"
     configured(block, old)
     # Maintain the existing continuation indentation from the real bridge.
-    previous = re.search(r"(?m)^([ \\t]*)\\|\\|[ \\t]*"
-                         + re.escape(old) + r"[ \\t]*$", block)
+    previous = re.search(r"(?m)^([ \t]*)\|\|[ \t]*"
+                         + re.escape(old) + r"[ \t]*$", block)
     if not previous:
         raise RuntimeError("The PDF upload route is not a standalone bridge rule line")
     newline = previous.group(1) + "|| " + PATH_RULE
