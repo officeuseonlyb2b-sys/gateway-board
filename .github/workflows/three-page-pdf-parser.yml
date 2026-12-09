@@ -7,6 +7,10 @@ on:
       - "src/lib/itinerary-costing-pdf-matrix-adaptive.ts"
       - "scripts/test-three-page-pdf-prices.mjs"
       - "scripts/install-pdf-brochure-pricing.cjs"
+      - "scripts/deploy-reviewed-pdf-brochure-staging.py"
+      - "scripts/test-staging-reviewed-pdf-deployment.py"
+      - "supabase/functions/persist-reviewed-pdf-brochure/index.ts"
+      - "staging-only-migrations/20261209130000_pdf_pricing_review_evidence.sql"
       - "src/lib/pdf-brochure-pricing-review.ts"
       - "src/lib/brochures-store.ts"
       - "src/lib/itinerary-from-costing.ts"
@@ -36,6 +40,7 @@ jobs:
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
+      - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
       - name: Validate installer against older Brochure schema without writing files
         run: |
           git fetch --no-tags origin "fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209"
