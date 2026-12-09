@@ -199,10 +199,6 @@ export function parseThreePageCommercialMatrixPdf(
   const pleaseNotes = pleaseHead ? page3Lines.filter(row => row.y > pleaseHead.y)
     .map(row => row.text).filter(s => !/^Please Note/i.test(s)) : [];
 
-  const completeRoute = unique(days.flatMap((day, index) =>
-    index === 0 ? routeCities(day.route) : routeCities(day.route).slice(1)))
-    // Do not de-duplicate an itinerary that returns to its origin.
-    ;
   const chronologicalCities = days.flatMap((day, index) =>
     index === 0 ? routeCities(day.route) : routeCities(day.route).slice(1));
   const startCity = routeCities(days[0].route)[0] || "";
