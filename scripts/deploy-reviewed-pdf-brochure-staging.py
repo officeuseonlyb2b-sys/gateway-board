@@ -78,7 +78,9 @@ def publication_router(text: str, name: str, service: str) -> tuple[int,int,str]
     end = header.end() + closing.start()
     block = text[start:end]
     # Stop if another sibling router section starts before this service.
-    if re.search(r"(?m)^[ ]{4,6}[a-z][a-z0-9-]+:[ \t]*$", block[header.end()-start:]):
+    indentation = header.group(0)[:header.group(0).index(name)]
+    sibling = r"(?m)^" + re.escape(indentation) + r"[a-z][a-z0-9-]+:[ \t]*$"
+    if re.search(sibling, block[header.end()-start:]):
         raise RuntimeError(f"Unexpected router nesting for {name}")
     return start, end, block
 
