@@ -10,6 +10,8 @@ on:
       - "scripts/install-crm-portal-link-recovery.cjs"
       - "scripts/install-pdf-original-evidence-recovery.cjs"
       - "scripts/install-sales-itinerary-builder-access.cjs"
+      - "scripts/install-portal-approval-status-sync.cjs"
+      - "scripts/test-portal-approval-status-sync.mjs"
       - "scripts/test-sales-itinerary-builder-access.mjs"
       - "src/lib/crm/access.ts"
       - "scripts/install-pdf-original-evidence-recovery.cjs"
@@ -61,6 +63,8 @@ jobs:
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
       - run: node --experimental-strip-types scripts/test-pdf-original-evidence.mjs
       - run: node scripts/test-sales-itinerary-builder-access.mjs
+      - run: node scripts/test-portal-approval-status-sync.mjs
+      - run: node --check scripts/install-portal-approval-status-sync.cjs
       - run: node --check scripts/install-sales-itinerary-builder-access.cjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
       - run: node --check scripts/install-crm-portal-link-recovery.cjs
@@ -186,4 +190,23 @@ jobs:
           grep -q 'Unrelated local CRM access customization must be retained' src/lib/crm/access.ts
           grep -q 'if (path === "/brochures/itineraries") return isSalesRole(profile.role);' src/lib/crm/access.ts
           mv /tmp/updated-itinerary-access.ts src/lib/crm/access.ts
+      - name: Test approval status installer against pre-fix callback while preserving local UI changes
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/approval-new-ui.tsx
+          git show 8e9f5a306d9f915d570024e24214e454efdaa952:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const anchor="  const approveQueueSnapshot = async () => {";
+          const code=fs.readFileSync(p,"utf8");
+          if(code.split(anchor).length!==2)throw Error("Old CRM review callback has shifted");
+          fs.writeFileSync(p,code.replace(anchor,"  // Keep unrelated local UI changes.\n"+anchor));
+          NODE
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/approval-old-ui.tsx
+          CRM_PORTAL_APPROVAL_STATUS_PREFLIGHT_ONLY=1 node scripts/install-portal-approval-status-sync.cjs
+          cmp /tmp/approval-old-ui.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          node scripts/install-portal-approval-status-sync.cjs
+          grep -q "Keep unrelated local UI changes" src/routes/_authenticated/brochures/itineraries.tsx
+          grep -q 'const server = await approvePortalBrochureSnapshot(snapshotId' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/approval-new-ui.tsx src/routes/_authenticated/brochures/itineraries.tsx
       - run: npm run build:dev
