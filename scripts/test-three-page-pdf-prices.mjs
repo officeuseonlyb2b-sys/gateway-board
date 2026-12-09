@@ -28,7 +28,7 @@ assert.equal(got.prices.length,276);
 assert.equal(got.prices[0].sellingPrice,4015);
 assert.equal(got.prices[0].item,"Option A · Excellent Budget · Single");
 assert.equal(got.prices[0].priceBasis,"AC Sedan (Swift Dzire / Etios) · 1 pax · 2026-11-02 to 2027-03-31 · per person");
-assert.equal(got.prices.filter(p=>p.priceBasis.includes("2 pax")&&p.item.includes("Double")).length,8);
+assert.equal(got.prices.filter(p=>p.priceBasis.split(" · ")[1]==="2 pax"&&p.item.endsWith("Double")).length,8);
 assert.ok(got.prices.every(p=>p.verified===false&&p.publishingEligible===false));
 assert.equal(got.warnings.length,1);
 const gap=frags.filter(f=>!(f.x===373&&f.y===129));
