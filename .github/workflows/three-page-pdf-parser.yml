@@ -135,4 +135,21 @@ jobs:
       # Legacy repository's package-lock is not in sync with package.json;
       # install without modifying the checked-in lockfile in CI.
       - run: npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps
+      - name: Apply original PDF recovery installer to pre-fix CRM and build
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-pdf-recovery-build.tsx
+          git show 52c8426:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const content=fs.readFileSync(p,"utf8");
+          const target="      setPdfSourceFile(file);";
+          if(content.split(target).length!==2)throw new Error("Original CRM import marker changed");
+          fs.writeFileSync(p,content.replace(target,
+            "      // CRM local custom code MUST remain.\n"+target));
+          NODE
+          node scripts/install-pdf-original-evidence-recovery.cjs
+          grep -q 'Attach Original PDF — Keep Existing Itinerary' src/routes/_authenticated/brochures/itineraries.tsx
+          grep -q 'CRM local custom code MUST remain' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-pdf-recovery-build.tsx src/routes/_authenticated/brochures/itineraries.tsx
       - run: npm run build:dev
