@@ -49,7 +49,7 @@ for original, marker, rule in (
     changed=module.update_router(original,marker,rule)
     assert changed.count(module.BANNER_PREFIX)==1
     assert "crm-portal-publication" in changed
-    assert "services:" in changed
+    assert "  services:\n" in changed, "Traefik services stanza newline was lost"
     assert "`/storage/v1/object/public/portal-package-banners-public/`" in changed
     assert module.update_router(changed,marker,rule)==changed
 try:
