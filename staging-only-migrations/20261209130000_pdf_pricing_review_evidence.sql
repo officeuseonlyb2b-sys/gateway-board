@@ -20,4 +20,7 @@ CREATE INDEX IF NOT EXISTS crm_pdf_pricing_evidence_programme_idx
   ON public.crm_reviewed_pdf_pricing_evidence(programme_id,submitted_at DESC);
 ALTER TABLE public.crm_reviewed_pdf_pricing_evidence ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.crm_reviewed_pdf_pricing_evidence FROM PUBLIC,anon,authenticated;
+-- The protected Edge function uses the service role; explicit grants do not expose
+-- the evidence to browsers or general authenticated users.
+GRANT SELECT, INSERT ON public.crm_reviewed_pdf_pricing_evidence TO service_role;
 COMMIT;
