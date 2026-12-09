@@ -23,14 +23,14 @@ BANNER_PREFIX = "/storage/v1/object/public/portal-package-banners-public/"
 BRIDGE_ROUTER = """    crm-portal-public-banners:
       entryPoints:
       - web
-      rule: PathPrefix(\`/storage/v1/object/public/portal-package-banners-public/\`)
+      rule: PathPrefix(`/storage/v1/object/public/portal-package-banners-public/`)
       service: crm-staging-gateway
       priority: 250
 """
 OUTER_ROUTER = """    crm-portal-public-banners-outer:
       entryPoints:
       - https
-      rule: Host(\`crm-api.enchantingmp.com\`) && PathPrefix(\`/storage/v1/object/public/portal-package-banners-public/\`)
+      rule: Host(`crm-api.enchantingmp.com`) && PathPrefix(`/storage/v1/object/public/portal-package-banners-public/`)
       service: crm-api-staging-health
       tls:
         certResolver: letsencrypt
