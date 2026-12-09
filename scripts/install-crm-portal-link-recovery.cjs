@@ -59,19 +59,67 @@ const edits = [
   ["        programmeId: \"\", programmeCode: \"\",", "        status: \"Draft\",",
    "Do not lose previously linked canonical routing",
    "        programmeId: sameSavedPdf ? base.programmeId :"],
-  ["      setRecord(populated);", "      setUploadedCosting(null);",
-   "Save same PDF record instead of duplicating it",
-   "      if (sameSavedPdf) {"],
   ["      const confirmed = await createReviewedPdfProgramme(record, cloud);", "      const saved: ItineraryRecord =",
    "Reconnect exact saved PDF Programme before creating any new routing",
    "      // Prefer reconnecting the already existing canonical routing."],
-  ["              {record.costingQuoteId && selectedQuote", "              </> : <p className=\"mt-2 text-[10px] text-slate-500\">",
-   "Display reviewed-PDF Brochure pricing without a fake SavedQuote",
-   "              {record.costingQuoteId && linkedPricingVersion ? <>"],
 ];
 for (const [a,b,name,newA] of edits) {
   ui = piece(oldUi,newUi,ui,a,b,newA,null,name);
 }
+
+/** Re-import persistence is patched ONLY within the PDF upload handler. We
+ * deliberately do not replace neighbouring customised code in the Hub. */
+{
+  const start = ui.indexOf("  const handlePdfCosting = async (file?: File) => {");
+  const end = ui.indexOf("  const savePdfProgrammeFromReview = async () => {", start);
+  if (start < 0 || end <= start) throw new Error("PDF import handler boundaries missing");
+  let block = ui.slice(start, end);
+  const insert = section(newUi,
+    "      if (sameSavedPdf) {",
+    "      setRecord(populated);", "Original PDF draft preservation");
+  if (!block.includes(insert)) {
+    if (!block.includes("const sameSavedPdf =") ||
+        block.split("      setRecord(populated);").length !== 2 ||
+        block.split("      setHasSelection(false);").length !== 2)
+      throw new Error("PDF re-import save/selection differs; no files changed");
+    block = block.replace("      setRecord(populated);",
+      insert + "      setRecord(populated);");
+    block = block.replace("      setHasSelection(false);",
+      "      setHasSelection(sameSavedPdf);");
+  }
+  if (!block.includes("setHasSelection(sameSavedPdf);"))
+    throw new Error("PDF re-import selection preservation is not installed");
+  ui = ui.slice(0, start) + block + ui.slice(end);
+}
+
+// Restrict quote-optional UI changes to the Linked Brochure Pricing section.
+// Preserve any existing CRM pricing display customizations.
+{
+  const start = ui.indexOf("<h3 className=\"flex items-center gap-2 text-xs font-bold\"><FileSpreadsheet className=\"h-4 w-4\" />Linked Brochure Pricing</h3>");
+  const end = ui.indexOf("            </section>", start);
+  if (start < 0 || end <= start) throw new Error("Linked Brochure Pricing section boundaries missing");
+  let block = ui.slice(start, end);
+  const oneLine = (source, text) => section(source, text, "\n", "Pricing review one-line anchor");
+  block = patch(block,
+    oneLine(oldUi, "{record.costingQuoteId && selectedQuote && linkedPricingVersion ? <>"),
+    oneLine(newUi, "{record.costingQuoteId && linkedPricingVersion ? <>"),
+    "Allow authoritative Reviewed PDF pricing without standalone quotation");
+  block = patch(block,
+    oneLine(oldUi, '<InfoLine label="Costing snapshot"'),
+    oneLine(newUi, '<InfoLine label="Costing snapshot"'),
+    "Display verified source PDF identifier");
+  const detail = '<details className="mt-2 rounded border bg-slate-50 p-2 text-[10px]"><summary className="cursor-pointer font-semibold">Read saved commercial snapshot (no recalculation)</summary>';
+  block = patch(block,detail,"{selectedQuote && " + detail,
+    "Only show SavedQuote details where an actual saved quotation exists");
+  const closing = '}, null, 2)}</pre></details>\n                <div className="mt-3 border-t pt-2">';
+  block = patch(block, closing,
+    '}, null, 2)}</pre></details>}\n                <div className="mt-3 border-t pt-2">',
+    "Close optional SavedQuote details safely");
+  if (!block.includes("{record.costingQuoteId && linkedPricingVersion ? <>"))
+    throw new Error("Linked PDF Brochure pricing condition missing");
+  ui = ui.slice(0, start) + block + ui.slice(end);
+}
+
 const uiImports = 'import { listCloudRoutings, listCloudRoutingProgrammes } from "@/lib/crm-routing-registry";';
 if(!ui.includes(uiImports)) throw new Error("Cloud Programme import not installed");
 const pricingCondition = "{record.costingQuoteId && linkedPricingVersion ? <>";
