@@ -62,7 +62,7 @@ try {
         "    return parseThreePageCommercialMatrixPdf(fragments, fileName);" + $nl
       $next = $next.Insert($insert, $dispatch)
     }
-    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
     [System.IO.File]::WriteAllText($module, $newModule, $utf8)
     [System.IO.File]::WriteAllText($parser, $next, $utf8)
     Write-Host "PASS: Adaptive parser installed; original local day-anchor edits preserved."
