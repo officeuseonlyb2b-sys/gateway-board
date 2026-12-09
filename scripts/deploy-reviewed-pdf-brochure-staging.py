@@ -21,6 +21,7 @@ TARGET = FUNCTIONS / "persist-reviewed-pdf-brochure/index.ts"
 BRIDGE = BASE / "https-bridge/bridge.yml"
 OUTER = Path("/etc/easypanel/traefik/config/crm-api-staging.yaml")
 DB = "crm_migration_test"
+MIGRATION_ROLE = "supabase_admin"  # actual staging database/schema/table owner
 NEW_FN = "persist-reviewed-pdf-brochure"
 PATH_RULE = "Path(`/functions/v1/persist-reviewed-pdf-brochure`)"
 DB_CONTAINER = "enchanting-crm-staging-db"
@@ -36,9 +37,9 @@ def command(args: list[str], *, input: str | None = None, timeout: int = 75) -> 
                            + (result.stderr or result.stdout)[-1100:])
     return result.stdout.strip()
 
-def db(sql: str) -> str:
+def db(sql: str, role: str = "postgres") -> str:
     return command(["docker", "exec", DB_CONTAINER, "psql", "-X", "-v",
-                    "ON_ERROR_STOP=1", "-U", "postgres", "-d", DB,
+                    "ON_ERROR_STOP=1", "-U", role, "-d", DB,
                     "-At", "-c", sql])
 
 def assert_staging_container(name: str, expected_mount: str, source: Path) -> None:
@@ -151,6 +152,26 @@ def main() -> None:
     assert_staging_container(BRIDGE_CONTAINER, "/etc/traefik/bridge.yml", BRIDGE)
     if db("SELECT current_database();") != DB:
         raise RuntimeError("STOP: wrong PostgreSQL database")
+    # Supabase schemas are owned by the database owner, not the low-privilege
+    # local postgres login. Check the authorized owner before any SQL writes.
+    privilege_check = """
+      SELECT CASE WHEN current_database() = 'crm_migration_test'
+        AND current_user = 'supabase_admin'
+        AND pg_get_userbyid((SELECT datdba FROM pg_database WHERE datname=current_database())) = 'supabase_admin'
+        AND has_schema_privilege(current_user,'public','CREATE')
+        AND has_schema_privilege(current_user,'storage','USAGE')
+        AND has_table_privilege(current_user,'storage.buckets','INSERT')
+        THEN 'READY' ELSE 'DENIED' END
+    """
+    try:
+        migration_role_status = db(privilege_check, MIGRATION_ROLE)
+    except RuntimeError as exc:
+        raise RuntimeError("STOP: Cannot authenticate as existing staging schema owner supabase_admin; "
+                           "no GRANT/ownership changes attempted. " + str(exc)) from exc
+    if migration_role_status != "READY":
+        raise RuntimeError("STOP: supabase_admin is not confirmed to own this staging database "
+                           "and have the required schema/bucket permissions. No changes made.")
+    print("PASS: Staging migration role supabase_admin verified with CREATE and storage INSERT rights.")
     basics = db("""SELECT CASE WHEN
         to_regclass('public.brochure_versions') IS NOT NULL AND
         to_regclass('public.crm_routing_registry') IS NOT NULL AND
@@ -181,7 +202,7 @@ def main() -> None:
         return
     # The SQL is additive/idempotent and transactional. No production DB is accessed.
     command(["docker", "exec", "-i", DB_CONTAINER, "psql", "-X", "-v",
-             "ON_ERROR_STOP=1", "-U", "postgres", "-d", DB],
+             "ON_ERROR_STOP=1", "-U", MIGRATION_ROLE, "-d", DB],
             input=migration.read_text(), timeout=75)
     state = db("""SELECT CASE WHEN to_regclass('public.crm_reviewed_pdf_pricing_evidence') IS NOT NULL
         AND EXISTS (SELECT 1 FROM storage.buckets
