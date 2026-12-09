@@ -48,24 +48,28 @@ let ui = local[0];
 const oldUi = old[0], newUi = fresh[0];
 const edits = [
   ["import { listCloudRoutings } from", "import { createReviewedPdfProgramme",
-   "Cloud routing import"],
+   "Cloud routing import", "import { listCloudRoutings, listCloudRoutingProgrammes } from"],
   ["    const refresh = () => listExplicitlySavedRoutingProgrammes()", "    void refresh();",
-   "Local plus Cloud Programme catalogue"],
+   "Local plus Cloud Programme catalogue", "    const refresh = async () =>"],
   ["  const openRecord = (item: ItineraryRecord) => {", "  const focusRecord = (",
    "Restore visible saved Programme selection"],
   ["      const creatingNew = hasSelection ||", "      const hasUnsavedWork =",
-   "Re-import same draft, preserve manual content"],
+   "Re-import same draft, preserve manual content",
+   "      // Re-importing the EXACT same unfinished PDF itinerary is an update,"],
   ["        programmeId: \"\", programmeCode: \"\",", "        status: \"Draft\",",
-   "Do not lose previously linked canonical routing"],
+   "Do not lose previously linked canonical routing",
+   "        programmeId: sameSavedPdf ? base.programmeId :"],
   ["      setRecord(populated);", "      setCostingSearch(",
-   "Save same PDF record instead of duplicating it"],
+   "Save same PDF record instead of duplicating it",
+   "      if (sameSavedPdf) {"],
   ["  const savePdfProgrammeFromReview = async () => {", "  /** The source PDF",
    "Reconnect exact saved PDF Programme before creating any new routing"],
   ["              {record.costingQuoteId && selectedQuote", "            </section>",
-   "Display reviewed-PDF Brochure pricing without a fake SavedQuote"],
+   "Display reviewed-PDF Brochure pricing without a fake SavedQuote",
+   "              {record.costingQuoteId && linkedPricingVersion ? <>"],
 ];
-for (const [a,b,name] of edits) {
-  ui = piece(oldUi,newUi,ui,a,b,null,null,name);
+for (const [a,b,name,newA] of edits) {
+  ui = piece(oldUi,newUi,ui,a,b,newA,null,name);
 }
 const uiImports = 'import { listCloudRoutings, listCloudRoutingProgrammes } from "@/lib/crm-routing-registry";';
 if(!ui.includes(uiImports)) throw new Error("Cloud Programme import not installed");
