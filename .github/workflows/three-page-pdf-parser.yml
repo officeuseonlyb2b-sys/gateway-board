@@ -40,9 +40,11 @@ jobs:
         run: |
           git fetch --no-tags origin "fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209"
           cp src/lib/brochures-store.ts /tmp/crm-original-brochures-store.ts
-          node -e 'const fs=require("fs");const p="src/lib/brochures-store.ts";const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace(/^\\s*source_quote_hash\\?: string;\\s*$/m,"").replace(/^\\s*source_kind\\?: "Reviewed PDF";\\s*$/m,""));'
+          node -e 'const fs=require("fs");const p="src/lib/brochures-store.ts";const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace(/^\s*source_quote_hash\?: string;\s*$/m,"").replace(/^\s*source_kind\?: "Reviewed PDF";\s*$/m,""));'
+          ! grep -q 'source_quote_hash?: string;' src/lib/brochures-store.ts
+          cp src/lib/brochures-store.ts /tmp/crm-legacy-brochures-store.ts
           CRM_PDF_INSTALL_PREFLIGHT_ONLY=1 node scripts/install-pdf-brochure-pricing.cjs
-          cmp /tmp/crm-original-brochures-store.ts <(git show HEAD:src/lib/brochures-store.ts)
+          cmp /tmp/crm-legacy-brochures-store.ts src/lib/brochures-store.ts
           mv /tmp/crm-original-brochures-store.ts src/lib/brochures-store.ts
 
       # Legacy repository's package-lock is not in sync with package.json;
