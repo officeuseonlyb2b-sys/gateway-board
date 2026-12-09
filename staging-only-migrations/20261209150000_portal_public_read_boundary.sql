@@ -38,6 +38,7 @@ END $$;
 -- The anon reader needs the state column for its WHERE predicate, but gets
 -- no programme identity, snapshot ID, banner private paths or pricing columns.
 GRANT USAGE ON SCHEMA public TO anon, service_role;
+REVOKE ALL ON public.portal_packages FROM anon;
 GRANT SELECT (id,slug,current_revision,public_payload,publication_state)
   ON public.portal_packages TO anon;
 
