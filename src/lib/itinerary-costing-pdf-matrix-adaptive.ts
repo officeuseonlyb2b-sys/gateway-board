@@ -1,5 +1,6 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import type { PdfCostingDraft, PdfQuoteFragment } from "@/lib/itinerary-costing-pdf";
+import { extractReviewedPdfCommercialPrices } from "@/lib/pdf-reviewed-commercial-prices";
 
 /**
  * The three-page CRM Standard Hotel Mode has a very wide commercial matrix.
@@ -203,7 +204,9 @@ export function parseThreePageCommercialMatrixPdf(
     index === 0 ? routeCities(day.route) : routeCities(day.route).slice(1));
   const startCity = routeCities(days[0].route)[0] || "";
   const endCity = routeCities(days.at(-1)!.route).at(-1) || "";
+  const pricing = extractReviewedPdfCommercialPrices(fragments);
   const warnings = [
+    ...pricing.warnings,
     ...(draft ? ["This is a DRAFT quotation review, not an approved Brochure price or Portal publication."] : []),
     ...(headlineRoute && normalizeRoute(headlineRoute) !== days.map(day => day.route).join(" | ")
       ? ["Trip Information route is a summary; chronological Land Services routes were used."] : []),
@@ -225,10 +228,7 @@ export function parseThreePageCommercialMatrixPdf(
     exclusions: unique(exclusions),
     notes: unique([...optionals.map(o => "Optional / Supplement — " + o), ...pleaseNotes]),
     facts: ["Source: CRM Final Quotation Review · " + sourceQuery],
-    sourcePricing: [{
-      source: "CRM Quotation Review PDF",
-      status: "Unverified draft source only; no price may be published without approved saved Brochure pricing.",
-    }],
+    sourcePricing: pricing.prices,
     importIdentity: "crm-pdf-review:" + (sourceQuery === "Draft" ? "draft-" +
       [programme, nights, ...chronologicalCities].join("-").toLowerCase().replace(/[^a-z0-9-]/g, "-") : sourceQuery.toLowerCase()),
     importWarnings: warnings,
