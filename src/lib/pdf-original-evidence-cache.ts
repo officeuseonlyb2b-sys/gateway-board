@@ -24,6 +24,15 @@ const isIdentity = (identity: unknown): identity is string =>
   typeof identity === "string" &&
   identity.startsWith("crm-pdf-review:") && identity.length < 250;
 
+// Browser IndexedDB is scoped to the current origin. Further isolate a
+// saved PDF by its authenticated CRM user so another employee using the same
+// workstation cannot silently reuse the previous employee's original.
+const scopedKey = (identity: string, employeeId?: string): string => {
+  if (!isIdentity(identity) || !employeeId?.trim() || employeeId.length > 200)
+    throw new Error("Authenticated CRM user and original PDF quotation identity are required.");
+  return employeeId.trim() + "::" + identity;
+};
+
 const validPdf = (pdf: Blob): boolean =>
   pdf.size >= 100 && pdf.size <= MAX_PDF_BYTES &&
   (!pdf.type || pdf.type === "application/pdf");
@@ -67,11 +76,12 @@ async function transaction<T>(mode: IDBTransactionMode, operation: (store: IDBOb
 }
 
 /** Cache the PDF for this same browser only; never save raw bytes in the itinerary JSON. */
-export async function cacheOriginalReviewPdf(identity: string, pdf: File): Promise<void> {
-  if (!isIdentity(identity) || !validPdf(pdf))
+export async function cacheOriginalReviewPdf(identity: string, pdf: File, employeeId?: string): Promise<void> {
+  const key = scopedKey(identity, employeeId);
+  if (!validPdf(pdf))
     throw new Error("Original Brochure PDF must be under 15 MB and have a verified quotation identity.");
   const entry: Evidence = {
-    identity,
+    identity: key,
     file: pdf,
     filename: pdf.name || "Original_Brochure.pdf",
     savedAt: Date.now(),
@@ -80,13 +90,14 @@ export async function cacheOriginalReviewPdf(identity: string, pdf: File): Promi
 }
 
 /** Read-only retrieval; caller MUST parse and compare the PDF to the current itinerary. */
-export async function loadOriginalReviewPdf(identity: string): Promise<File | undefined> {
-  if (!isIdentity(identity)) return undefined;
-  const entry = await transaction<Evidence | undefined>("readonly", (store) => store.get(identity));
+export async function loadOriginalReviewPdf(identity: string, employeeId?: string): Promise<File | undefined> {
+  if (!isIdentity(identity) || !employeeId) return undefined;
+  const key = scopedKey(identity, employeeId);
+  const entry = await transaction<Evidence | undefined>("readonly", (store) => store.get(key));
   if (!entry) return undefined;
   if (!validPdf(entry.file) || !Number.isFinite(entry.savedAt) ||
       Date.now() - entry.savedAt > SEVEN_DAYS_MS || entry.savedAt > Date.now() + 60_000) {
-    await removeOriginalReviewPdf(identity);
+    await removeOriginalReviewPdf(identity, employeeId);
     return undefined;
   }
   return new File([entry.file], entry.filename || "Original_Brochure.pdf", {
@@ -96,7 +107,8 @@ export async function loadOriginalReviewPdf(identity: string): Promise<File | un
 }
 
 /** Purge sensitive local original bytes after server confirms private retention. */
-export async function removeOriginalReviewPdf(identity: string): Promise<void> {
-  if (!isIdentity(identity)) return;
-  await transaction<undefined>("readwrite", (store) => store.delete(identity));
+export async function removeOriginalReviewPdf(identity: string, employeeId?: string): Promise<void> {
+  if (!isIdentity(identity) || !employeeId) return;
+  const key = scopedKey(identity, employeeId);
+  await transaction<undefined>("readwrite", (store) => store.delete(key));
 }
