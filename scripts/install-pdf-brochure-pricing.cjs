@@ -71,7 +71,7 @@ let eligibility=read(eligibilityPath);
 if(!eligibility.includes('version?.source_kind === "Reviewed PDF"')){
  const remote=gitFile(eligibilityPath);
  const fn=extract(remote,"export function isPortalBrochureCostingLink(","\n/**");
- const special=extract(fn,'  // A privately stored original PDF','  return Boolean(');
+ const special=extract(fn,'  // A privately stored original PDF','\n  return Boolean(');
  const start=eligibility.indexOf("export function isPortalBrochureCostingLink(");
  if(start<0)throw new Error("Original Brochure eligibility function not found.");
  const head=eligibility.indexOf("): boolean {",start);
