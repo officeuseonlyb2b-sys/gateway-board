@@ -36,6 +36,10 @@ import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-c
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
 import { listCloudRoutings } from "@/lib/crm-routing-registry";
 import { createReviewedPdfProgramme, linkVerifiedPdfProgramme } from "@/lib/pdf-programme-connection";
+import { createPdfBrochureReviewCandidate } from "@/lib/pdf-brochure-pricing-review";
+import { persistReviewedPdfBrochureVersion } from "@/lib/portal-publication";
+import { saveServerConfirmedPdfBrochureVersion } from "@/lib/brochures-store";
+import type { ReviewedPdfPrice } from "@/lib/pdf-reviewed-commercial-prices";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -130,6 +134,9 @@ function ItineraryMasterPage() {
   const [uploadedCosting, setUploadedCosting] = useState<SavedQuote | null>(null);
   const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
+  const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
+  const [pdfPricingSubmitting, setPdfPricingSubmitting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -315,6 +322,9 @@ function ItineraryMasterPage() {
     Boolean(record.startCity && record.endCity),
     record.days.length > 0,
   ].filter(Boolean).length;
+  const pdfPriceRows = (record.sourcePricing || []).filter((row): row is ReviewedPdfPrice =>
+    !!row && typeof row === "object" && "category" in row && row.category === "Package" &&
+    "sellingPrice" in row && typeof row.sellingPrice === "number" && row.sellingPrice > 0);
   const manualCoverage = [
     Boolean(record.overview.trim()),
     Boolean(record.banner),
@@ -338,6 +348,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setTab("plan");
     setPortalPreview(false);
   };
@@ -348,6 +360,8 @@ function ItineraryMasterPage() {
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -506,6 +520,8 @@ function ItineraryMasterPage() {
       setProgrammeSearch(linked ? populated.programmeCode + " · " + populated.programmeName : "");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      setPdfSourceFile(file);
+      setPdfPricingReviewed(false);
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       toast.success("Brochure PDF auto-filled " + populated.days.length + " day(s) in Itinerary Builder. Review missing details, Overview and Banner.", { duration: 9000 });
@@ -536,6 +552,62 @@ function ItineraryMasterPage() {
     } finally {
       setPdfLoading(false);
     }
+  };
+
+  /** The source PDF is independently retained and price-approved by the server. */
+  const submitPdfBrochurePricing = async () => {
+    if (pdfPricingSubmitting) return;
+    if (!record.importIdentity?.startsWith("crm-pdf-review:")) return;
+    if (!pdfSourceFile) return toast.error("Upload the original Brochure PDF again before submitting its selling prices.");
+    if (!pdfPricingReviewed) return toast.error("Review the PDF rate table and confirm your pricing review first.");
+    if (!record.programmeId || record.cloudSyncStatus !== "Cloud Synced")
+      return toast.error("Save & link the matching CRM Cloud Programme before submitting its pricing.");
+    setPdfPricingSubmitting(true);
+    try {
+      const bytes = await pdfSourceFile.arrayBuffer();
+      const fresh = await parseBrochureCostingPdf(bytes.slice(0), pdfSourceFile.name);
+      if (fresh.data.title?.trim() !== record.title.trim() ||
+          fresh.data.nights !== record.nights ||
+          fresh.data.daysCount !== record.daysCount ||
+          fresh.data.days?.map(day => day.route).join("|") !== record.days.map(day => day.route).join("|"))
+        throw new Error("The original PDF no longer matches the saved Programme itinerary and day-wise route.");
+      const priceIdentity = (rows: unknown[]) => rows
+        .filter((raw): raw is ReviewedPdfPrice =>
+          !!raw && typeof raw === "object" && "category" in raw && raw.category === "Package" &&
+          "sellingPrice" in raw && typeof raw.sellingPrice === "number")
+        .map(row => [row.item, row.priceBasis, row.sellingPrice].join("|")).sort().join("\n");
+      if (!priceIdentity(fresh.data.sourcePricing || []) ||
+          priceIdentity(fresh.data.sourcePricing || []) !== priceIdentity(record.sourcePricing || []))
+        throw new Error("The prices or source PDF differ from the imported Brochure price review. Re-import before submission.");
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, "0")).join("");
+      const brochure = createPdfBrochureReviewCandidate(record, hash, actor);
+      const server = await persistReviewedPdfBrochureVersion(brochure, pdfSourceFile);
+      await saveServerConfirmedPdfBrochureVersion(brochure);
+      const next: ItineraryRecord = {
+        ...record,
+        code: record.code.trim() || record.programmeCode,
+        costingQuoteId: brochure.source_quote_id,
+        sourcePdfSha256: server.sourceSha256,
+        brochureId: brochure.brochure_id,
+        brochureVersionId: brochure.id,
+        costingVersion: brochure.version,
+        pricingValidity: { from: brochure.validity_from, till: brochure.validity_till },
+        pricingCoverage: {
+          readiness: brochurePricingCoverage(brochure).readiness,
+          warnings: [...(brochure.coverage_warnings || [])],
+        },
+        portalSnapshot: undefined, portalPublication: undefined,
+        updatedAt: new Date().toISOString(), updatedBy: actor,
+      };
+      await saveItinerary(next);
+      setRecord(next);
+      setHasSelection(true);
+      setRecords(items => [next, ...items.filter(item => item.id !== next.id)]);
+      toast.success("Original PDF and " + brochure.scenarios.length + " exact package rates saved as Brochure Costing — Ready for Review. Independent approval still required.", { duration: 9000 });
+    } catch(error) {
+      toast.error(error instanceof Error ? error.message : "PDF Brochure pricing review was not confirmed by the server.");
+    } finally { setPdfPricingSubmitting(false); }
   };
 
   const uploadCompletedCosting = async (file?: File) => {
@@ -938,6 +1010,49 @@ function ItineraryMasterPage() {
                    </div>
                  )}
                </div>
+                {record.importIdentity?.startsWith("crm-pdf-review:") && (
+                  <section className="md:col-span-6 space-y-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
+                    <h3 className="text-sm font-bold text-slate-900">PDF Brochure Costing — Price Review</h3>
+                    <p className="text-xs text-slate-700">
+                      {pdfPriceRows.length} exact package selling rates extracted from the PDF ·
+                      {new Set(pdfPriceRows.map(row => row.priceBasis.split(" · ")[0])).size} vehicles ·
+                      {new Set(pdfPriceRows.map(row => row.item.split(" · ").slice(0, 2).join(" · "))).size} hotel options.
+                      Source prices are Draft until the protected server confirms the original file and a different reviewer approves the pricing snapshot.
+                    </p>
+                    <details className="rounded border bg-white p-2">
+                      <summary className="cursor-pointer text-xs font-semibold">View PDF selling rates (vehicle, pax, hotel, sharing)</summary>
+                      <div className="mt-2 max-h-80 overflow-auto">
+                        <table className="w-full border-collapse text-left text-[11px]">
+                          <thead className="sticky top-0 bg-slate-100"><tr><th className="p-2">Vehicle / Pax / Validity</th><th className="p-2">Hotel / Occupancy</th><th className="p-2 text-right">Package ₹ / person</th></tr></thead>
+                          <tbody>{pdfPriceRows.map((price, index) => (
+                            <tr key={index} className="border-t">
+                              <td className="p-1.5">{price.priceBasis}</td><td className="p-1.5">{price.item}</td>
+                              <td className="p-1.5 text-right font-semibold">₹{price.sellingPrice.toLocaleString("en-IN")}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    </details>
+                    {!record.programmeId && <Button type="button" disabled={pdfLoading} onClick={() => void savePdfProgrammeFromReview()}>
+                      {pdfLoading ? "Saving…" : "Save & Link PDF Programme"}
+                    </Button>}
+                    {record.programmeId && !record.brochureVersionId && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold">Programme: {record.programmeCode} · {record.programmeName}</p>
+                        <label className="flex items-start gap-2 text-xs text-slate-700">
+                          <input type="checkbox" className="mt-0.5" checked={pdfPricingReviewed} onChange={event => setPdfPricingReviewed(event.target.checked)} />
+                          I have checked the original PDF and its imported package prices. This review is not Portal approval.
+                        </label>
+                        <Button type="button" disabled={pdfPricingSubmitting || !pdfPricingReviewed || !pdfPriceRows.length || record.cloudSyncStatus !== "Cloud Synced"}
+                          onClick={() => void submitPdfBrochurePricing()}>
+                          {pdfPricingSubmitting ? "Saving pricing review…" : "Save & Link PDF Brochure Pricing (Ready for Review)"}
+                        </Button>
+                        {!pdfSourceFile && <p className="text-xs text-amber-700">Re-upload the original PDF to bind these prices to their private original source evidence.</p>}
+                      </div>
+                    )}
+                    {record.brochureVersionId && <p className="text-xs font-semibold text-emerald-800">Brochure Costing linked: {record.brochureVersionId} · Independent approval required before Portal publication.</p>}
+                  </section>
+                )}
                <div className="md:col-span-6 text-xs font-semibold text-slate-600">Review the PDF-filled itinerary below. Before Portal publishing, verify the canonical Programme and a separately finalized Brochure Costing version.</div>
               <Field className="md:col-span-3" label="Linked Programme"><Input className={inputClass} value={programmeSearch || (selectedProgramme ? `${selectedProgramme.code} · ${selectedProgramme.name}` : "")} onChange={(event) => setProgrammeSearch(event.target.value)} placeholder="Search saved routing name, code, city or route" /><select aria-label="Select canonical Programme" className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.programmeId || ""} onChange={(event) => { const programme = programmes.find((item) => item.id === event.target.value); if (programme) selectProgramme(programme); }}><option value="">{programmeOptions.length ? "Select a saved routing…" : "No saved routings yet"}</option>{programmeOptions.map((programme) => { const entry = programmeRegistry.find((item) => item.programme.id === programme.id); const version = entry?.brochureVersion; return <option key={programme.id} value={programme.id}>{programme.code} · {programme.name} · {programme.duration_label} · {version ? `Costing V${version.version} · ${version.status}` : entry?.status || "No saved costing"}</option>; })}</select><span className="mt-1 block text-[10px] text-slate-500">Only routings explicitly saved to Itinerary Master are selectable. Pricing is optional for an editable itinerary draft.</span>{record.programmeId && !record.brochureVersionId && <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-900">Programme linked · No matching saved Brochure Costing version. This itinerary draft remains editable and saveable.</span>}</Field>
               <Field className="md:col-span-3" label={`Duration · Nights ${record.fieldSources?.nights === "Programme" ? "Programme" : "Manual"} / Days ${record.fieldSources?.daysCount === "Programme" ? "Programme" : "Manual"}`}><div className="grid grid-cols-2 gap-2"><Input type="number" min="0" className={inputClass} aria-label="Duration nights" value={record.nights ?? ""} onChange={(event) => update("nights", event.target.value === "" ? null : Number(event.target.value))} placeholder="Nights" /><Input type="number" min="1" className={inputClass} aria-label="Duration days" value={record.daysCount ?? ""} onChange={(event) => update("daysCount", event.target.value === "" ? null : Number(event.target.value))} placeholder="Days" /></div><span className="mt-1 block text-[10px] text-slate-500">{record.programmeId ? "Auto-filled; editable when Programme data needs correction" : "Can be entered manually when not in Programme Master"}</span></Field>
