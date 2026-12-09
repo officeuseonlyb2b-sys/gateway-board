@@ -15,6 +15,9 @@ on:
       - "src/lib/pdf-original-evidence-cache.ts"
       - "scripts/deploy-reviewed-pdf-brochure-staging.py"
       - "scripts/deploy-brochure-rpc-service-role-gate.py"
+      - "scripts/deploy-portal-publish-employee-access-staging.py"
+      - "scripts/test-portal-publish-employee-access.py"
+      - "supabase/functions/publish-portal-package/index.ts"
       - "scripts/test-brochure-rpc-service-role-gate.py"
       - "staging-only-migrations/20261209160000_brochure_rpc_service_role_gate.sql"
       - "scripts/deploy-portal-public-read-staging.py"
@@ -109,6 +112,7 @@ jobs:
           mv /tmp/updated-pdf-recovery.tsx src/routes/_authenticated/brochures/itineraries.tsx
       - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
       - run: python3 scripts/test-brochure-rpc-service-role-gate.py
+      - run: python3 scripts/test-portal-publish-employee-access.py
       - run: python3 scripts/test-portal-public-read-staging.py
       - name: Validate installer against older Brochure schema without writing files
         run: |
