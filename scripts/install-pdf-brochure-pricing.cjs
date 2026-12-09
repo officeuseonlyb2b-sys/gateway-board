@@ -45,11 +45,25 @@ update(adaptive,gitFile(adaptive));
 // unrelated CRM Brochure fields and local changes.
 const brochurePath="src/lib/brochures-store.ts";
 let bs=read(brochurePath);
-if(!bs.includes('source_kind?: "Reviewed PDF";')) {
-  const old="  source_quote_hash?: string;\n  route_fingerprint?: string;";
-  if(!bs.includes(old))throw new Error("Brochure type anchor missing.");
-  bs=bs.replace(old,'  source_quote_hash?: string;\n  source_kind?: "Reviewed PDF";\n  route_fingerprint?: string;');
-}
+// Restrict compatibility changes to the BrochureVersion interface only.
+// Older CRM checkouts may lack source_quote_hash or contain comments / CRLF
+// between those fields. Never replace the whole store or assume adjacency.
+const versionStart = bs.indexOf("export interface BrochureVersion {");
+const versionEnd = bs.indexOf("\n}", versionStart);
+if (versionStart < 0 || versionEnd <= versionStart)
+  throw new Error("BrochureVersion type was not found. No source files changed.");
+let version = bs.slice(versionStart, versionEnd);
+const requireField = (field, declaration) => {
+  if (new RegExp("^\\s*" + field + "\\s*\\?", "m").test(version)) return;
+  const anchor = /^([ \t]*)source_quote_id\s*:\s*string\s*;/m;
+  if (!anchor.test(version))
+    throw new Error("BrochureVersion source identity field is missing: " + field);
+  version = version.replace(anchor, (_match, indent) =>
+    indent + "source_quote_id: string;\n" + indent + declaration);
+};
+requireField("source_quote_hash", "source_quote_hash?: string;");
+requireField("source_kind", 'source_kind?: "Reviewed PDF";');
+bs = bs.slice(0, versionStart) + version + bs.slice(versionEnd);
 if(!bs.includes("export async function saveServerConfirmedPdfBrochureVersion(")){
  const source=gitFile(brochurePath);
  const helper=extract(source,"/** Only persist a PDF-origin Brochure locally","export async function createBrochureFromQuote(");
