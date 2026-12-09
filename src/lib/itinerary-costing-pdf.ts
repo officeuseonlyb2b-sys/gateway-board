@@ -1,5 +1,6 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
+import { isThreePageCommercialMatrixPdf, parseThreePageCommercialMatrixPdf } from "@/lib/itinerary-costing-pdf-matrix-adaptive";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -63,6 +64,10 @@ export function parseBrochureCostingPdfFragments(
   fragments: readonly PdfQuoteFragment[],
   fileName: string,
 ): PdfCostingDraft {
+  // Three-page Standard Hotel Mode PDFs must be parsed by layout-aware
+  // Trip Information and Land Services anchors, not seven-page price-table offsets.
+  if (isThreePageCommercialMatrixPdf(fragments))
+    return parseThreePageCommercialMatrixPdf(fragments, fileName);
   const lines = quotePdfLines(fragments);
   const allText = lines.map((line) => line.text).join(" ");
   if (!/Final Quotation Review/i.test(allText) || !/Trip Information/i.test(allText))
