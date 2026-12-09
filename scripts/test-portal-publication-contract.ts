@@ -11,6 +11,7 @@ assert.match(validationErrors({ ...input, brochure: { ...brochure, coverage_warn
 assert.match(validationErrors({ ...input, brochure: { ...brochure, id: "other" } }).join(" "), /does not match/);
 const publicDto = publicPayload(input, { url: "https://example.test/banner.png", bucket: "portal-package-banners-public", path: "a/banner.png", version: "v1" });
 assert.equal(publicDto.media.banner.url, "https://example.test/banner.png");
+assert.equal(publicDto.overview, "Approved overview", "approved public overview is included in portal payload");
 assert.equal(publicDto.itineraries[0].body, "Arrive\nMuseum\nWalk");
 assert.equal(JSON.stringify(publicDto).match(/supplier|markup|commission|group_total|price_per_person/gi), null);
 const sameContentDifferentUrl = { ...publicDto, media: { ...publicDto.media, banner: { ...publicDto.media.banner, url: "https://other.test/new-signed-url" } } };
