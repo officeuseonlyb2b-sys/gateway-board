@@ -60,6 +60,26 @@ jobs:
           mv /tmp/updated-itineraries.tsx src/routes/_authenticated/brochures/itineraries.tsx
           mv /tmp/updated-portal-publication.ts src/lib/portal-publication.ts
 
+      - name: Verify CRM installer preserves unrelated local PDF import edits
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-itineraries-drift.tsx
+          cp src/lib/portal-publication.ts /tmp/updated-portal-drift.ts
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/lib/portal-publication.ts > src/lib/portal-publication.ts
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const before="      setRecord(populated);\n      setHasSelection(false);";
+          const s=fs.readFileSync(p,"utf8");
+          if(s.split(before).length!==2)throw new Error("PDF import test anchor changed");
+          fs.writeFileSync(p,s.replace(before,
+            "      setRecord(populated);\n      // Local UI instrumentation must survive recovery.\n      setHasSelection(false);"));
+          NODE
+          CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
+          grep -q 'Local UI instrumentation must survive recovery' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-itineraries-drift.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-portal-drift.ts src/lib/portal-publication.ts
+
       - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
       - run: python3 scripts/test-portal-public-read-staging.py
       - name: Validate installer against older Brochure schema without writing files
