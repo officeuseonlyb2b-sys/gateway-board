@@ -51,9 +51,10 @@ ui=insert(ui,'  const handlePdfCosting = async (file?: File) => {',
  '  const handlePdfCosting = async (file?: File) => {',"Attach callback"),
  "Attach PDF without changing saved Programme, overview or banner");
 ui=replace(ui,
- section(old,'      setPdfImportSummary(parsed);','      setPdfPricingReviewed(false);',"Old import"),
- section(next,'      setPdfImportSummary(parsed);','      setPdfPricingReviewed(false);',"New import"),
- "Cache verified original PDF on initial import");
+ '      setPdfSourceFile(file);\n      setPdfPricingReviewed(false);',
+ section(next,'      if (source.importIdentity?.startsWith("crm-pdf-review:")) {',
+ '      setPdfPricingReviewed(false);',"New PDF cache insertion") + '      setPdfPricingReviewed(false);',
+ "Cache verified original PDF without disturbing other local import logic");
 ui=replace(ui,
  section(old,'    if (!pdfSourceFile) return toast.error(','      await saveServerConfirmedPdfBrochureVersion(brochure);',"Old pricing save"),
  section(next,'    if (!pdfPricingReviewed) return toast.error(','      await saveServerConfirmedPdfBrochureVersion(brochure);',"New pricing save"),
