@@ -468,8 +468,36 @@ function ItineraryMasterPage() {
   };
   const approveQueueSnapshot = async () => {
     if (!queueSnapshot?.id) return;
-    try { await approvePortalBrochureSnapshot(queueSnapshot.id, verificationMethod, attestationReference, reviewerRemarks); setApprovalQueue((items) => items.filter((item) => item.id !== queueSnapshot.id)); setQueueSnapshot(null); toast.success("Authoritative snapshot independently approved."); }
-    catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot approval failed."); }
+    const snapshotId = queueSnapshot.id;
+    try {
+      const server = await approvePortalBrochureSnapshot(snapshotId, verificationMethod, attestationReference, reviewerRemarks);
+      // The queue reviewer may also be viewing the same Itinerary. Update the
+      // current linked snapshot immediately after genuine server approval;
+      // otherwise "Pending" lingers and keeps Push to Portal disabled.
+      // Never apply an approval receipt to a DIFFERENT itinerary snapshot.
+      setApprovalQueue((items) => items.filter((item) => item.id !== server.id));
+      setQueueSnapshot(null);
+      if (record.portalSnapshot?.id === server.id) {
+        const updated = {
+          ...record,
+          portalSnapshot: { ...record.portalSnapshot, status: server.status, version: server.version, approvedAt: server.approvedAt },
+        };
+        setRecord((current) => current.id === updated.id && current.portalSnapshot?.id === server.id
+          ? { ...current, portalSnapshot: updated.portalSnapshot } : current);
+        setRecords((items) => items.map((item) => item.id === updated.id && item.portalSnapshot?.id === server.id
+          ? { ...item, portalSnapshot: updated.portalSnapshot } : item));
+        try {
+          await saveItinerary(updated);
+        } catch (saveError) {
+          toast.error(saveError instanceof Error
+            ? `Approved on server, but local approval status was not saved: ${saveError.message}`
+            : "Approved on server, but local status was not saved. Refresh the snapshot before publishing.");
+        }
+      }
+      toast.success("Authoritative snapshot independently approved.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Snapshot approval failed.");
+    }
   };
   const uploadBanner = async (file?: File) => {
     if (!file) return;
