@@ -1,10 +1,14 @@
-import { clients, json, headers } from "../_shared/employee-auth.ts";
+import { clients, json, headers, requireActiveEmployee } from "../_shared/employee-auth.ts";
 import { publicationContentHash, publicPayload, validationErrors, type PortalPublishInput } from "../_shared/portal-publication.ts";
 import { authoritativeBrochureErrors, serverSnapshotHash } from "../_shared/portal-snapshot.ts";
 Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Response(null,{headers}); if (request.method !== "POST") return json({error:"Method not allowed"},405);
-  const { admin } = clients(); const token=request.headers.get("Authorization")?.replace(/^Bearer\s+/i,""); const {data:{user}}=await admin.auth.getUser(token);
-  if (!user) return json({error:"Unauthorized"},401); const employee=await admin.from("crm_employees").select("data").eq("data->>auth_user_id",user.id).maybeSingle(); const data=employee.data?.data as Record<string,unknown>|undefined;
-  if (employee.error || data?.role !== "Super Admin" || data.active !== true || data.account_status !== "Active" || data.employee_status === "Exited") return json({error:"Forbidden: active linked Super Admin required"},403);
+  const { admin } = clients();
+  // Publishing is available to BOTH active linked Sales employees and Admins.
+  // Independent Brochure pricing approval and immutable snapshot validation
+  // remain mandatory below; callers can never approve their own snapshot.
+  const actor = await requireActiveEmployee(request, admin);
+  if (!actor) return json({error:"Active linked CRM employee required for Portal publication"},403);
+  const user = { id: actor.id };
   const requested=await request.json() as { itinerary: Record<string,unknown>; approved_snapshot_id?: string; banner?: PortalPublishInput['banner'] }; if(!requested.approved_snapshot_id)return json({error:'An approved server-side snapshot is required'},422);
   const approved=await admin.from('portal_brochure_snapshots').select('*').eq('id',requested.approved_snapshot_id).eq('approval_state','Approved').maybeSingle(); if(approved.error||!approved.data)return json({error:'Approved snapshot not found'},404);
   const approvedPayloadHash=await serverSnapshotHash(admin,approved.data.approved_snapshot).catch(()=>null); if(!/^[a-f0-9]{64}$/.test(String(approved.data.snapshot_hash||''))||approvedPayloadHash!==approved.data.snapshot_hash)return json({error:'Approved snapshot integrity validation failed'},422);
