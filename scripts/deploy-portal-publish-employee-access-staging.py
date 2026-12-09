@@ -38,7 +38,7 @@ def check_source(source:str)->None:
     required=(
         'requireActiveEmployee(request, admin)',
         'if (!actor) return json({error:"Active linked CRM employee required for Portal publication"},403);',
-        'eq(\\'approval_state\\',\\'Approved\\')',
+        "eq('approval_state','Approved')",
         'serverSnapshotHash(admin,approved.data.approved_snapshot)',
         'authoritativeBrochureErrors(authoritative||{})',
         'validationErrors(input)',
