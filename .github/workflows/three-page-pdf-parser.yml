@@ -14,6 +14,9 @@ on:
       - "src/lib/pdf-original-evidence-verify.ts"
       - "src/lib/pdf-original-evidence-cache.ts"
       - "scripts/deploy-reviewed-pdf-brochure-staging.py"
+      - "scripts/deploy-brochure-rpc-service-role-gate.py"
+      - "scripts/test-brochure-rpc-service-role-gate.py"
+      - "staging-only-migrations/20261209160000_brochure_rpc_service_role_gate.sql"
       - "scripts/deploy-portal-public-read-staging.py"
       - "scripts/test-portal-public-read-staging.py"
       - "staging-only-migrations/20261209150000_portal_public_read_boundary.sql"
@@ -105,6 +108,7 @@ jobs:
           cmp /tmp/legacy-pdf-recovery.tsx src/routes/_authenticated/brochures/itineraries.tsx
           mv /tmp/updated-pdf-recovery.tsx src/routes/_authenticated/brochures/itineraries.tsx
       - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
+      - run: python3 scripts/test-brochure-rpc-service-role-gate.py
       - run: python3 scripts/test-portal-public-read-staging.py
       - name: Validate installer against older Brochure schema without writing files
         run: |
