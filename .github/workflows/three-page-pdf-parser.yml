@@ -9,6 +9,9 @@ on:
       - "scripts/install-pdf-brochure-pricing.cjs"
       - "scripts/install-crm-portal-link-recovery.cjs"
       - "scripts/deploy-reviewed-pdf-brochure-staging.py"
+      - "scripts/deploy-portal-public-read-staging.py"
+      - "scripts/test-portal-public-read-staging.py"
+      - "staging-only-migrations/20261209150000_portal_public_read_boundary.sql"
       - "scripts/test-staging-reviewed-pdf-deployment.py"
       - "supabase/functions/persist-reviewed-pdf-brochure/index.ts"
       - "staging-only-migrations/20261209130000_pdf_pricing_review_evidence.sql"
@@ -47,6 +50,7 @@ jobs:
       - run: git fetch --no-tags origin fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209
       - run: CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
       - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
+      - run: python3 scripts/test-portal-public-read-staging.py
       - name: Validate installer against older Brochure schema without writing files
         run: |
           git fetch --no-tags origin "fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209"
