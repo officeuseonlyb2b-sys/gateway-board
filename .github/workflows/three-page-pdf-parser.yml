@@ -36,6 +36,15 @@ jobs:
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
+      - name: Validate installer against older Brochure schema without writing files
+        run: |
+          git fetch --no-tags origin "fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209"
+          cp src/lib/brochures-store.ts /tmp/crm-original-brochures-store.ts
+          node -e 'const fs=require("fs");const p="src/lib/brochures-store.ts";const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace(/^\\s*source_quote_hash\\?: string;\\s*$/m,"").replace(/^\\s*source_kind\\?: "Reviewed PDF";\\s*$/m,""));'
+          CRM_PDF_INSTALL_PREFLIGHT_ONLY=1 node scripts/install-pdf-brochure-pricing.cjs
+          cmp /tmp/crm-original-brochures-store.ts <(git show HEAD:src/lib/brochures-store.ts)
+          mv /tmp/crm-original-brochures-store.ts src/lib/brochures-store.ts
+
       # Legacy repository's package-lock is not in sync with package.json;
       # install without modifying the checked-in lockfile in CI.
       - run: npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps
