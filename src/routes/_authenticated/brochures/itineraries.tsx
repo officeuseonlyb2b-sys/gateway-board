@@ -37,6 +37,8 @@ import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichme
 import { listCloudRoutings, listCloudRoutingProgrammes } from "@/lib/crm-routing-registry";
 import { createReviewedPdfProgramme, linkVerifiedPdfProgramme } from "@/lib/pdf-programme-connection";
 import { createPdfBrochureReviewCandidate } from "@/lib/pdf-brochure-pricing-review";
+import { cacheOriginalReviewPdf, loadOriginalReviewPdf, removeOriginalReviewPdf } from "@/lib/pdf-original-evidence-cache";
+import { assertOriginalPdfFile, assertOriginalReviewMatchesItinerary } from "@/lib/pdf-original-evidence-verify";
 import { persistReviewedPdfBrochureVersion } from "@/lib/portal-publication";
 import { saveServerConfirmedPdfBrochureVersion } from "@/lib/brochures-store";
 import type { ReviewedPdfPrice } from "@/lib/pdf-reviewed-commercial-prices";
@@ -135,6 +137,7 @@ function ItineraryMasterPage() {
   const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
+  const [pdfEvidenceLoading, setPdfEvidenceLoading] = useState(false);
   const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
   const [pdfPricingSubmitting, setPdfPricingSubmitting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
@@ -161,6 +164,7 @@ function ItineraryMasterPage() {
   const workbookInput = useRef<HTMLInputElement>(null);
   const completedCostingInput = useRef<HTMLInputElement>(null);
   const pdfCostingInput = useRef<HTMLInputElement>(null);
+  const pdfEvidenceInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
@@ -189,6 +193,23 @@ function ItineraryMasterPage() {
       .finally(() => mounted && setLoading(false));
     return () => { mounted = false; };
   }, []);
+
+  // Recover the original reviewed file after a browser refresh. The cache is
+  // not a trusted source: reparse and match its actual rates to this itinerary.
+  useEffect(() => {
+    if (!record.importIdentity?.startsWith("crm-pdf-review:") || record.brochureVersionId) return;
+    let active = true;
+    void loadOriginalReviewPdf(record.importIdentity).then(async (file) => {
+      if (!active || !file) return;
+      assertOriginalPdfFile(file);
+      const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
+      assertOriginalReviewMatchesItinerary(parsed.data, record);
+      if (active) setPdfSourceFile(file);
+    }).catch((error) => {
+      console.warn("Original PDF cannot be restored or differs from this itinerary", error);
+    });
+    return () => { active = false; };
+  }, [record.id, record.importIdentity, record.brochureVersionId]);
 
   useEffect(() => {
     if (!record.portalSnapshot?.id) return;
@@ -469,6 +490,27 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  // Selecting the original PDF HERE does not import or replace any itinerary,
+  // Programme code, Overview, Banner, or day-wise details.
+  const attachOriginalPdfForPricing = async (file?: File) => {
+    if (!file) return;
+    if (!record.importIdentity?.startsWith("crm-pdf-review:"))
+      return toast.error("Open an imported CRM Brochure quotation itinerary first.");
+    setPdfEvidenceLoading(true);
+    try {
+      assertOriginalPdfFile(file);
+      const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
+      assertOriginalReviewMatchesItinerary(parsed.data, record);
+      await cacheOriginalReviewPdf(record.importIdentity, file);
+      setPdfSourceFile(file);
+      toast.success("Original PDF matched this itinerary and all saved package rates. Ready for server verification; no itinerary content was replaced.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Original PDF could not be verified for this itinerary.");
+    } finally {
+      setPdfEvidenceLoading(false);
+    }
+  };
+
   const handlePdfCosting = async (file?: File) => {
     if (!file) return;
     setPdfLoading(true);
@@ -550,6 +592,15 @@ function ItineraryMasterPage() {
       setProgrammeSearch(linked ? populated.programmeCode + " · " + populated.programmeName : "");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      if (source.importIdentity?.startsWith("crm-pdf-review:")) {
+        try {
+          await cacheOriginalReviewPdf(source.importIdentity, file);
+        } catch (error) {
+          // Browser storage can be disabled. In-memory submission remains safe.
+          console.warn("Original PDF local recovery cache unavailable", error);
+          toast.warning("Original PDF is ready for this session, but your browser could not retain it through refresh.");
+        }
+      }
       setPdfSourceFile(file);
       setPdfPricingReviewed(false);
       setTab("plan");
@@ -592,31 +643,21 @@ function ItineraryMasterPage() {
   const submitPdfBrochurePricing = async () => {
     if (pdfPricingSubmitting) return;
     if (!record.importIdentity?.startsWith("crm-pdf-review:")) return;
-    if (!pdfSourceFile) return toast.error("Upload the original Brochure PDF again before submitting its selling prices.");
     if (!pdfPricingReviewed) return toast.error("Review the PDF rate table and confirm your pricing review first.");
     if (!record.programmeId || record.cloudSyncStatus !== "Cloud Synced")
       return toast.error("Save & link the matching CRM Cloud Programme before submitting its pricing.");
     setPdfPricingSubmitting(true);
     try {
-      const bytes = await pdfSourceFile.arrayBuffer();
-      const fresh = await parseBrochureCostingPdf(bytes.slice(0), pdfSourceFile.name);
-      if (fresh.data.title?.trim() !== record.title.trim() ||
-          fresh.data.nights !== record.nights ||
-          fresh.data.daysCount !== record.daysCount ||
-          fresh.data.days?.map(day => day.route).join("|") !== record.days.map(day => day.route).join("|"))
-        throw new Error("The original PDF no longer matches the saved Programme itinerary and day-wise route.");
-      const priceIdentity = (rows: unknown[]) => rows
-        .filter((raw): raw is ReviewedPdfPrice =>
-          !!raw && typeof raw === "object" && "category" in raw && raw.category === "Package" &&
-          "sellingPrice" in raw && typeof raw.sellingPrice === "number")
-        .map(row => [row.item, row.priceBasis, row.sellingPrice].join("|")).sort().join("\n");
-      if (!priceIdentity(fresh.data.sourcePricing || []) ||
-          priceIdentity(fresh.data.sourcePricing || []) !== priceIdentity(record.sourcePricing || []))
-        throw new Error("The prices or source PDF differ from the imported Brochure price review. Re-import before submission.");
+      const original = pdfSourceFile || await loadOriginalReviewPdf(record.importIdentity);
+      if (!original) throw new Error("Attach the original CRM PDF using the button below; it will NOT re-import or reset this itinerary.");
+      assertOriginalPdfFile(original);
+      const bytes = await original.arrayBuffer();
+      const fresh = await parseBrochureCostingPdf(bytes.slice(0), original.name);
+      assertOriginalReviewMatchesItinerary(fresh.data, record);
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, "0")).join("");
       const brochure = createPdfBrochureReviewCandidate(record, hash, actor);
-      const server = await persistReviewedPdfBrochureVersion(brochure, pdfSourceFile);
+      const server = await persistReviewedPdfBrochureVersion(brochure, original);
       await saveServerConfirmedPdfBrochureVersion(brochure);
       const next: ItineraryRecord = {
         ...record,
@@ -638,6 +679,11 @@ function ItineraryMasterPage() {
       setRecord(next);
       setHasSelection(true);
       setRecords(items => [next, ...items.filter(item => item.id !== next.id)]);
+      // Private server evidence is now retained, so remove local PDF bytes.
+      setPdfSourceFile(null);
+      void removeOriginalReviewPdf(record.importIdentity).catch((error) => {
+        console.warn("Could not purge local PDF evidence cache after server confirmation", error);
+      });
       toast.success("Original PDF and " + brochure.scenarios.length + " exact package rates saved as Brochure Costing — Ready for Review. Independent approval still required.", { duration: 9000 });
     } catch(error) {
       toast.error(error instanceof Error ? error.message : "PDF Brochure pricing review was not confirmed by the server.");
@@ -932,6 +978,7 @@ function ItineraryMasterPage() {
           </div>
           <div className="flex gap-2">
             <input ref={pdfCostingInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void handlePdfCosting(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+            <input ref={pdfEvidenceInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void attachOriginalPdfForPricing(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <input ref={workbookInput} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(event) => { void handleWorkbook(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf(true)}><FileText className="mr-2 h-4 w-4" />Preview PDF</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf()}><FileDown className="mr-2 h-4 w-4" />Download PDF</Button>
@@ -1081,7 +1128,14 @@ function ItineraryMasterPage() {
                           onClick={() => void submitPdfBrochurePricing()}>
                           {pdfPricingSubmitting ? "Saving pricing review…" : "Save & Link PDF Brochure Pricing (Ready for Review)"}
                         </Button>
-                        {!pdfSourceFile && <p className="text-xs text-amber-700">Re-upload the original PDF to bind these prices to their private original source evidence.</p>}
+                        {pdfSourceFile
+                          ? <p className="text-xs font-medium text-emerald-700">Original PDF attached and locally matched. The protected server will independently verify its checksum.</p>
+                          : <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-2">
+                              <p className="text-xs text-amber-800">Original PDF is not in this browser session. Attach the SAME PDF to save these 276 prices; your linked Programme, Overview, Banner and itinerary will stay unchanged.</p>
+                              <Button type="button" variant="outline" disabled={pdfEvidenceLoading || pdfPricingSubmitting} onClick={() => pdfEvidenceInput.current?.click()}>
+                                {pdfEvidenceLoading ? "Verifying original PDF…" : "Attach Original PDF — Keep Existing Itinerary"}
+                              </Button>
+                            </div>}
                       </div>
                     )}
                     {record.brochureVersionId && <p className="text-xs font-semibold text-emerald-800">Brochure Costing linked: {record.brochureVersionId} · Independent approval required before Portal publication.</p>}
