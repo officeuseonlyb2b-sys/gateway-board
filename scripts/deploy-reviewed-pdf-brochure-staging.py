@@ -63,30 +63,46 @@ def updated_main(text: str) -> str:
     if not m: raise RuntimeError("Existing persist-brochure-version allowlist entry missing")
     return text[:m.end()] + "\n" + m.group(1) + '"' + NEW_FN + '",' + text[m.end():]
 
-def updated_bridge(text: str) -> str:
-    if PATH_RULE in text: return text
-    start = text.find("      crm-portal-publication:")
-    end = text.find("        service: crm-staging-gateway", start)
-    if start < 0 or end < start:
-        raise RuntimeError("Expected staging bridge publication router not found")
+def publication_router(text: str, name: str, service: str) -> tuple[int,int,str]:
+    """Locate only the named router in either actual (4-space) Traefik YAML
+    or the older indentation variant; never match an unrelated router."""
+    header = re.search(r"(?m)^[ \\t]+"
+        + re.escape(name) + r":[ \\t]*$", text)
+    if not header:
+        raise RuntimeError(f"Expected {name} router not found in staging configuration")
+    service_pattern = r"(?m)^[ \\t]+service:[ \\t]*" + re.escape(service) + r"[ \\t]*$"
+    closing = re.search(service_pattern, text[header.end():])
+    if not closing:
+        raise RuntimeError(f"Expected {name} service {service} not found")
+    start = header.start()
+    end = header.end() + closing.start()
     block = text[start:end]
-    old = "        || Path(`/functions/v1/upload-reviewed-brochure-pdf`)"
+    # Stop if another sibling router section starts before this service.
+    if re.search(r"(?m)^[ ]{4,6}[a-z][a-z0-9-]+:[ \\t]*$", block[header.end()-start:]):
+        raise RuntimeError(f"Unexpected router nesting for {name}")
+    return start, end, block
+
+def updated_bridge(text: str) -> str:
+    start,end,block=publication_router(text,"crm-portal-publication","crm-staging-gateway")
+    if PATH_RULE in block: return text
+    old = "Path(`/functions/v1/upload-reviewed-brochure-pdf`)"
     configured(block, old)
-    newblock = block.replace(old, old + "\n        || " + PATH_RULE)
-    return text[:start] + newblock + text[end:]
+    # Maintain the existing continuation indentation from the real bridge.
+    previous = re.search(r"(?m)^([ \\t]*)\\|\\|[ \\t]*"
+                         + re.escape(old) + r"[ \\t]*$", block)
+    if not previous:
+        raise RuntimeError("The PDF upload route is not a standalone bridge rule line")
+    newline = previous.group(1) + "|| " + PATH_RULE
+    after = block[:previous.end()] + "\n" + newline + block[previous.end():]
+    return text[:start] + after + text[end:]
 
 def updated_outer(text: str) -> str:
-    if PATH_RULE in text: return text
-    start = text.find("      crm-portal-publication-outer:")
-    end = text.find("        service: crm-api-staging-health", start)
-    if start < 0 or end < start:
-        raise RuntimeError("Expected Easypanel publication router not found")
-    block = text[start:end]
+    start,end,block=publication_router(text,"crm-portal-publication-outer","crm-api-staging-health")
+    if PATH_RULE in block: return text
     old = "Path(`/functions/v1/upload-reviewed-brochure-pdf`))"
     configured(block, old)
-    newblock = block.replace(old,
-        "Path(`/functions/v1/upload-reviewed-brochure-pdf`) || " + PATH_RULE + ")")
-    return text[:start] + newblock + text[end:]
+    after = block.replace(old, "Path(`/functions/v1/upload-reviewed-brochure-pdf`) || " + PATH_RULE + ")")
+    return text[:start] + after + text[end:]
 
 def run_smoke() -> None:
     endpoint = "https://crm-api.enchantingmp.com/functions/v1/" + NEW_FN
