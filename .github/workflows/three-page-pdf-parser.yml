@@ -43,9 +43,24 @@ jobs:
           node -e 'const fs=require("fs");const p="src/lib/brochures-store.ts";const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace(/^\s*source_quote_hash\?: string;\s*$/m,"").replace(/^\s*source_kind\?: "Reviewed PDF";\s*$/m,""));'
           ! grep -q 'source_quote_hash?: string;' src/lib/brochures-store.ts
           cp src/lib/brochures-store.ts /tmp/crm-legacy-brochures-store.ts
+          # Also recreate the LOCAL CRM's original eligibility function, which
+          # does not have the Reviewed PDF guard. This was the second local blocker.
+          cp src/lib/itinerary-from-costing.ts /tmp/crm-original-eligibility.ts
+          node - <<'NODE'
+          const fs = require("fs");
+          const p = "src/lib/itinerary-from-costing.ts";
+          const source = fs.readFileSync(p, "utf8");
+          const start = source.indexOf("  // A privately retained original PDF");
+          const end = source.indexOf("  return Boolean(\\n    quote && version", start);
+          if (start < 0 || end <= start) throw new Error("Test guard anchors changed");
+          fs.writeFileSync(p, source.slice(0, start) + source.slice(end));
+          NODE
+          cp src/lib/itinerary-from-costing.ts /tmp/crm-legacy-eligibility.ts
           CRM_PDF_INSTALL_PREFLIGHT_ONLY=1 node scripts/install-pdf-brochure-pricing.cjs
           cmp /tmp/crm-legacy-brochures-store.ts src/lib/brochures-store.ts
+          cmp /tmp/crm-legacy-eligibility.ts src/lib/itinerary-from-costing.ts
           mv /tmp/crm-original-brochures-store.ts src/lib/brochures-store.ts
+          mv /tmp/crm-original-eligibility.ts src/lib/itinerary-from-costing.ts
 
       # Legacy repository's package-lock is not in sync with package.json;
       # install without modifying the checked-in lockfile in CI.
