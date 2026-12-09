@@ -54,7 +54,7 @@ if (versionStart < 0 || versionEnd <= versionStart)
   throw new Error("BrochureVersion type was not found. No source files changed.");
 let version = bs.slice(versionStart, versionEnd);
 const requireField = (field, declaration) => {
-  if (new RegExp("^\\s*" + field + "\\s*\\?", "m").test(version)) return;
+  if (new RegExp("^\\s*" + field + "\\s*\\??\\s*:", "m").test(version)) return;
   const anchor = /^([ \t]*)source_quote_id\s*:\s*string\s*;/m;
   if (!anchor.test(version))
     throw new Error("BrochureVersion source identity field is missing: " + field);
