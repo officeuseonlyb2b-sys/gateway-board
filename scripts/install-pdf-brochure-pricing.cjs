@@ -85,7 +85,16 @@ let eligibility=read(eligibilityPath);
 if(!eligibility.includes('version?.source_kind === "Reviewed PDF"')){
  const remote=gitFile(eligibilityPath);
  const fn=extract(remote,"export function isPortalBrochureCostingLink(","\n/**");
- const special=extract(fn,'  // A privately stored original PDF','\n  return Boolean(');
+ // Match the real Reviewed-PDF guard, not its comment: comments differ across
+ // the pinned CRM baseline and feature branches. Stop at the legacy fallback.
+ const guard='  if (version?.source_kind === "Reviewed PDF") {';
+ const fallback='  return Boolean(\n    quote && version';
+ if(fn.split(guard).length !== 2 || fn.split(fallback).length !== 2)
+   throw new Error("Reviewed PDF pricing eligibility guard or fallback changed. No files changed.");
+ const special=extract(fn,guard,fallback);
+ if(!special.includes('version.source_quote_hash === sha') ||
+    !special.includes('version.status === "Ready for Review"'))
+   throw new Error("Reviewed PDF source hash and approval safeguards missing. No files changed.");
  const start=eligibility.indexOf("export function isPortalBrochureCostingLink(");
  if(start<0)throw new Error("Original Brochure eligibility function not found.");
  const head=eligibility.indexOf("): boolean {",start);
