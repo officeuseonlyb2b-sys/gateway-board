@@ -34,7 +34,7 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
-import { listCloudRoutings } from "@/lib/crm-routing-registry";
+import { listCloudRoutings, listCloudRoutingProgrammes } from "@/lib/crm-routing-registry";
 import { createReviewedPdfProgramme, linkVerifiedPdfProgramme } from "@/lib/pdf-programme-connection";
 import { createPdfBrochureReviewCandidate } from "@/lib/pdf-brochure-pricing-review";
 import { persistReviewedPdfBrochureVersion } from "@/lib/portal-publication";
@@ -212,9 +212,25 @@ function ItineraryMasterPage() {
   // saved routing source.
   useEffect(() => {
     let active = true;
-    const refresh = () => listExplicitlySavedRoutingProgrammes()
-      .then((items) => active && setProgrammes(items))
-      .catch((error: unknown) => active && toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings."));
+    const refresh = async () => {
+      try {
+        const local = await listExplicitlySavedRoutingProgrammes();
+        // A PDF-created Programme is already canonical in CRM Cloud but can
+        // disappear from the local-only dropdown after browser reload.
+        // Include verified active Cloud routings without altering them.
+        let remote: SavedProgram[] = [];
+        try { remote = await listCloudRoutingProgrammes(); }
+        catch (error) {
+          console.warn("Could not refresh CRM Cloud Programme catalogue", error);
+        }
+        if (!active) return;
+        const byId = new Map(local.map((item) => [item.id, item]));
+        remote.filter((item) => item.status === "Active").forEach((item) => byId.set(item.id, item));
+        setProgrammes([...byId.values()].sort((a, b) => a.code.localeCompare(b.code)));
+      } catch (error) {
+        if (active) toast.error(error instanceof Error ? error.message : "Could not load saved Programme routings.");
+      }
+    };
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { active = false; window.removeEventListener("focus", refresh); };
@@ -356,7 +372,7 @@ function ItineraryMasterPage() {
   const openRecord = (item: ItineraryRecord) => {
     setRecord(item);
     setHasSelection(true);
-    setProgrammeSearch("");
+    setProgrammeSearch(item.programmeCode ? item.programmeCode + " · " + item.programmeName : "");
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
@@ -473,7 +489,13 @@ function ItineraryMasterPage() {
         toast.error("PDF is missing essential Programme or routing details. Nothing was changed.");
         return;
       }
-      const creatingNew = hasSelection || record.status === "Published" || Boolean(record.routingSnapshot);
+      // Re-importing the EXACT same unfinished PDF itinerary is an update,
+      // not another new itinerary that loses Overview, Banner and its code.
+      const sameSavedPdf = hasSelection && record.status !== "Published" &&
+        !record.brochureVersionId && !record.portalSnapshot &&
+        Boolean(record.importIdentity && record.importIdentity === source.importIdentity);
+      const creatingNew = (!sameSavedPdf && hasSelection) ||
+        record.status === "Published" || (Boolean(record.routingSnapshot) && !sameSavedPdf);
       const hasUnsavedWork = !creatingNew && Boolean(
         record.title || record.code || record.route || record.days.length ||
         record.overview || record.banner || record.inclusions.length || record.exclusions.length
@@ -488,11 +510,15 @@ function ItineraryMasterPage() {
         code: creatingNew ? "" : base.code,
         overview: creatingNew ? "" : base.overview,
         banner: creatingNew ? undefined : base.banner,
-        programmeId: "", programmeCode: "", programmeName: source.title || "",
+        programmeId: sameSavedPdf ? base.programmeId : "",
+        programmeCode: sameSavedPdf ? base.programmeCode : "",
+        programmeName: sameSavedPdf ? base.programmeName : source.title || "",
         costingQuoteId: undefined, costingVersion: undefined,
         brochureId: undefined, brochureVersionId: undefined,
-        routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined,
-        routingSnapshot: undefined, portalSnapshot: undefined, portalPublication: undefined,
+        routingFingerprint: sameSavedPdf ? base.routingFingerprint : undefined,
+        pricingValidity: undefined, pricingCoverage: undefined,
+        routingSnapshot: sameSavedPdf ? base.routingSnapshot : undefined,
+        portalSnapshot: undefined, portalPublication: undefined,
         status: "Draft",
         fieldSources: { ...source.fieldSources,
           ...(!creatingNew && base.overview ? { overview: "Manual" as const } : {}),
@@ -514,8 +540,12 @@ function ItineraryMasterPage() {
           (error instanceof Error ? error.message : "Unknown error") +
           ". Import stays a draft, with no artificial Programme link.");
       }
+      if (sameSavedPdf) {
+        // Keep the existing saved ID and manual content through a second import.
+        await saveItinerary({ ...populated, updatedAt: new Date().toISOString(), updatedBy: actor });
+      }
       setRecord(populated);
-      setHasSelection(false);
+      setHasSelection(sameSavedPdf);
       setUploadedCosting(null);
       setProgrammeSearch(linked ? populated.programmeCode + " · " + populated.programmeName : "");
       setCostingSearch("");
@@ -537,7 +567,11 @@ function ItineraryMasterPage() {
     setPdfLoading(true);
     try {
       const cloud = await listCloudRoutings(true, true);
-      const confirmed = await createReviewedPdfProgramme(record, cloud);
+      // Prefer reconnecting the already existing canonical routing. The
+      // current saved itinerary may simply have lost its local link on reload.
+      // Creating a duplicate Programme must be the last resort.
+      const confirmed = linkVerifiedPdfProgramme(record, cloud, quotes, brochures, db.cities)
+        || await createReviewedPdfProgramme(record, cloud);
       const saved: ItineraryRecord = { ...confirmed.record, updatedBy: actor };
       await saveItinerary(saved, { replaceRoutingSnapshot: true });
       setRecord(saved);
