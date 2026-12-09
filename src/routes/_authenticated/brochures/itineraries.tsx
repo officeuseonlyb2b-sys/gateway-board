@@ -34,6 +34,8 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
+import { listCloudRoutings } from "@/lib/crm-routing-registry";
+import { createReviewedPdfProgramme, linkVerifiedPdfProgramme } from "@/lib/pdf-programme-connection";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -466,7 +468,7 @@ function ItineraryMasterPage() {
       if (creatingNew && !window.confirm("Import this PDF as a NEW itinerary draft? Your existing saved itinerary, Programme and Brochure Costing links remain unchanged.")) return;
       // PDF is untrusted content: never grant a canonical Programme link or Portal pricing approval.
       const base = creatingNew ? newItinerary(undefined, actor) : record;
-      const populated: ItineraryRecord = {
+      let populated: ItineraryRecord = {
         ...base, ...source, id: base.id,
         title: source.title || base.title,
         code: creatingNew ? "" : base.code,
@@ -482,10 +484,26 @@ function ItineraryMasterPage() {
           ...(!creatingNew && base.overview ? { overview: "Manual" as const } : {}),
         },
       };
+      let linked = false;
+      try {
+        const cloud = await listCloudRoutings();
+        const verified = linkVerifiedPdfProgramme(populated, cloud, quotes, brochures, db.cities);
+        if (verified) {
+          populated = verified.record;
+          linked = true;
+          setProgrammes((items) => items.some((item) => item.id === verified.programme.id)
+            ? items : [...items, verified.programme].sort((a, b) => a.code.localeCompare(b.code)));
+          toast.success(verified.message, { duration: 9000 });
+        }
+      } catch (error) {
+        parsed.warnings.push("CRM Cloud Programme lookup unavailable: " +
+          (error instanceof Error ? error.message : "Unknown error") +
+          ". Import stays a draft, with no artificial Programme link.");
+      }
       setRecord(populated);
       setHasSelection(false);
       setUploadedCosting(null);
-      setProgrammeSearch("");
+      setProgrammeSearch(linked ? populated.programmeCode + " · " + populated.programmeName : "");
       setCostingSearch("");
       setPdfImportSummary(parsed);
       setTab("plan");
@@ -493,6 +511,28 @@ function ItineraryMasterPage() {
       toast.success("Brochure PDF auto-filled " + populated.days.length + " day(s) in Itinerary Builder. Review missing details, Overview and Banner.", { duration: 9000 });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Cannot read Brochure Costing PDF. Nothing was changed.");
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  const savePdfProgrammeFromReview = async () => {
+    if (!record.importIdentity?.startsWith("crm-pdf-review:") || record.programmeId) return;
+    setPdfLoading(true);
+    try {
+      const cloud = await listCloudRoutings(true, true);
+      const confirmed = await createReviewedPdfProgramme(record, cloud);
+      const saved: ItineraryRecord = { ...confirmed.record, updatedBy: actor };
+      await saveItinerary(saved, { replaceRoutingSnapshot: true });
+      setRecord(saved);
+      setHasSelection(true);
+      setRecords((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
+      setProgrammes((items) => items.some((item) => item.id === confirmed.programme.id)
+        ? items : [...items, confirmed.programme].sort((a, b) => a.code.localeCompare(b.code)));
+      setProgrammeSearch(confirmed.programme.code + " · " + confirmed.programme.name);
+      toast.success(confirmed.message, { duration: 9000 });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not confirm PDF Programme in CRM Cloud.");
     } finally {
       setPdfLoading(false);
     }
@@ -886,6 +926,15 @@ function ItineraryMasterPage() {
                      <p className="mt-1 text-xs text-slate-600">Details are filled below as an unsaved draft. A PDF never imports an approved Brochure price or Portal approval.</p>
                      <p className="mt-1 text-xs text-slate-600">Day descriptions are filled only when the exact city and tour title match an active Destination &amp; Tours Master description. Unavailable descriptions remain blank for review.</p>
                      {pdfImportSummary.warnings.length > 0 && <details className="mt-2 rounded border border-amber-300 bg-amber-50 p-2" open><summary className="cursor-pointer text-xs font-bold text-amber-900">Review Required ({pdfImportSummary.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-900">{pdfImportSummary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+                      {!record.programmeId && record.importIdentity?.startsWith("crm-pdf-review:") && (
+                        <div className="mt-3 rounded-md border border-sky-200 bg-sky-50 p-2">
+                          <p className="text-xs text-sky-900">No exact saved CRM Cloud Programme matched. Save this reviewed PDF route to create and link a new canonical Programme. Draft PDF prices remain unapproved.</p>
+                          <Button type="button" className="mt-2" disabled={pdfLoading} onClick={() => void savePdfProgrammeFromReview()}>
+                            <CloudUpload className="mr-2 h-4 w-4" />{pdfLoading ? "Saving Programme…" : "Save & Link PDF Programme"}
+                          </Button>
+                        </div>
+                      )}
+                      {record.programmeId && <p className="mt-2 text-xs font-semibold text-emerald-800">CRM Cloud Programme linked: {record.programmeCode}. {record.brochureVersionId ? "Saved Brochure Costing linked." : "No finalized source-matched Brochure Costing is available; finalize pricing and obtain independent approval."}</p>}
                    </div>
                  )}
                </div>
