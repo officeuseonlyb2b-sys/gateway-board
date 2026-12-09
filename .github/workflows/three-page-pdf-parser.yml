@@ -22,5 +22,7 @@ jobs:
           node-version: "24"
           cache: npm
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
-      - run: npm ci
+      # Legacy repository's package-lock is not in sync with package.json;
+      # install without modifying the checked-in lockfile in CI.
+      - run: npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps
       - run: npm run build:dev
