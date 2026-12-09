@@ -7,6 +7,7 @@ on:
       - "src/lib/itinerary-costing-pdf-matrix-adaptive.ts"
       - "scripts/test-three-page-pdf-prices.mjs"
       - "scripts/install-pdf-brochure-pricing.cjs"
+      - "scripts/install-crm-portal-link-recovery.cjs"
       - "scripts/deploy-reviewed-pdf-brochure-staging.py"
       - "scripts/test-staging-reviewed-pdf-deployment.py"
       - "supabase/functions/persist-reviewed-pdf-brochure/index.ts"
@@ -40,6 +41,8 @@ jobs:
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
+      - run: node --check scripts/install-crm-portal-link-recovery.cjs
+      - run: CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
       - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
       - name: Validate installer against older Brochure schema without writing files
         run: |
