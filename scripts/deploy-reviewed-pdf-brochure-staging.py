@@ -22,7 +22,7 @@ BRIDGE = BASE / "https-bridge/bridge.yml"
 OUTER = Path("/etc/easypanel/traefik/config/crm-api-staging.yaml")
 DB = "crm_migration_test"
 NEW_FN = "persist-reviewed-pdf-brochure"
-PATH_RULE = "Path(\`/functions/v1/persist-reviewed-pdf-brochure\`)"
+PATH_RULE = "Path(`/functions/v1/persist-reviewed-pdf-brochure`)"
 DB_CONTAINER = "enchanting-crm-staging-db"
 EDGE_CONTAINER = "enchanting-crm-staging-functions"
 BRIDGE_CONTAINER = "enchanting-crm-staging-https-bridge"
@@ -70,7 +70,7 @@ def updated_bridge(text: str) -> str:
     if start < 0 or end < start:
         raise RuntimeError("Expected staging bridge publication router not found")
     block = text[start:end]
-    old = "        || Path(\`/functions/v1/upload-reviewed-brochure-pdf\`)"
+    old = "        || Path(`/functions/v1/upload-reviewed-brochure-pdf`)"
     configured(block, old)
     newblock = block.replace(old, old + "\n        || " + PATH_RULE)
     return text[:start] + newblock + text[end:]
@@ -82,10 +82,10 @@ def updated_outer(text: str) -> str:
     if start < 0 or end < start:
         raise RuntimeError("Expected Easypanel publication router not found")
     block = text[start:end]
-    old = "Path(\`/functions/v1/upload-reviewed-brochure-pdf\`))"
+    old = "Path(`/functions/v1/upload-reviewed-brochure-pdf`))"
     configured(block, old)
     newblock = block.replace(old,
-        "Path(\`/functions/v1/upload-reviewed-brochure-pdf\`) || " + PATH_RULE + ")")
+        "Path(`/functions/v1/upload-reviewed-brochure-pdf`) || " + PATH_RULE + ")")
     return text[:start] + newblock + text[end:]
 
 def run_smoke() -> None:
@@ -131,7 +131,6 @@ def main() -> None:
         raise RuntimeError("Protected reviewed PDF Edge function did not match its contract")
     assert_staging_container(EDGE_CONTAINER, "/home/deno/functions", FUNCTIONS)
     assert_staging_container(BRIDGE_CONTAINER, "/etc/traefik/bridge.yml", BRIDGE)
-    assert_staging_container(STORAGE_CONTAINER, "/var/lib/storage", BASE / "storage") if False else None
     if db("SELECT current_database();") != DB:
         raise RuntimeError("STOP: wrong PostgreSQL database")
     basics = db("""SELECT CASE WHEN
