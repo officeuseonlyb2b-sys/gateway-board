@@ -1,0 +1,31 @@
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const access = fs.readFileSync("src/lib/crm/access.ts", "utf8");
+const sidebar = fs.readFileSync("src/components/AppSidebar.tsx", "utf8");
+const layout = fs.readFileSync("src/routes/_authenticated/route.tsx", "utf8");
+const page = fs.readFileSync("src/routes/_authenticated/brochures/itineraries.tsx", "utf8");
+const approval = fs.readFileSync("supabase/functions/approve-portal-brochure-snapshot/index.ts", "utf8");
+const approver = fs.readFileSync("supabase/functions/_shared/employee-auth.ts", "utf8");
+const publisher = fs.readFileSync("supabase/functions/publish-portal-package/index.ts", "utf8");
+const installer = fs.readFileSync("scripts/install-sales-itinerary-builder-access.cjs", "utf8");
+
+const pathRule = 'if (path === "/brochures/itineraries") return isSalesRole(profile.role);';
+assert.equal(access.split(pathRule).length, 2, "Exactly one Sales-only Builder route rule");
+assert(access.includes('if (profile.role === "Super Admin") return true;'), "Super Admin access intact");
+assert(access.indexOf(pathRule) > access.indexOf('if (common.includes(path)) return true;'), "Explicit child path rule follows shared paths");
+assert(access.includes('"Sales Manager"') && access.includes('"Senior Sales Executive"') && access.includes('"Sales Executive"'), "Sales role list preserved");
+assert(sidebar.includes('label: "Itinerary Builder", to: "/brochures/itineraries"'), "Sidebar points to actual Builder route");
+assert(layout.includes("canAccessPath(access, pathname)") && layout.includes("dashboardPathForUser(user)"), "Real redirect comes from AccessProfile guard");
+assert(page.includes('createFileRoute("/_authenticated/brochures/itineraries")'), "Itinerary Builder route registered");
+assert(page.includes("listPortalBrochureApprovalQueue()"), "Pricing reviewer queue remains accessible in Builder");
+assert(page.includes("Approve authoritative snapshot"), "Independent review action is still present");
+assert(approval.includes("requirePortalPricingApprover(request,admin)"), "Approval restricted to reviewer flag");
+assert(approval.includes("record.submitted_by===reviewer.id"), "Reviewer self-approval denied");
+assert(approver.includes("actor?.employee.portal_pricing_approver === true"), "Explicit reviewer permission required");
+assert(publisher.includes("requireActiveEmployee(request, admin)"), "Publisher has separate active employee auth");
+assert(publisher.includes("eq('approval_state','Approved')"), "Publisher requires approved snapshot");
+assert(installer.includes("CRM_ITINERARY_ACCESS_PREFLIGHT_ONLY"), "Installer provides no-write preflight");
+assert(installer.includes(".before-itinerary-access-"), "Installer backs up local Access file");
+assert(installer.includes("ROLLBACK: Access file restored"), "Installer restores on build failure");
+console.log("PASS: All Sales employees can enter Itinerary Builder; Super Admin unaffected; pricing reviewer remains independently permissioned.");
