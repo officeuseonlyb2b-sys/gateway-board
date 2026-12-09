@@ -204,6 +204,9 @@ def main() -> None:
     command(["docker", "exec", "-i", DB_CONTAINER, "psql", "-X", "-v",
              "ON_ERROR_STOP=1", "-U", MIGRATION_ROLE, "-d", DB],
             input=migration.read_text(), timeout=75)
+    # PostgREST caches exposed tables; an existing table may otherwise cause
+    # HTTP 502 when the protected Edge function first reads its audit row.
+    db("NOTIFY pgrst, 'reload schema';", MIGRATION_ROLE)
     state = db("""SELECT CASE WHEN to_regclass('public.crm_reviewed_pdf_pricing_evidence') IS NOT NULL
         AND EXISTS (SELECT 1 FROM storage.buckets
         WHERE id='crm-reviewed-brochure-pdfs-private' AND public=false
