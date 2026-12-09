@@ -6,6 +6,7 @@ on:
       - "src/lib/itinerary-costing-pdf.ts"
       - "src/lib/itinerary-costing-pdf-matrix-adaptive.ts"
       - "scripts/test-three-page-pdf-prices.mjs"
+      - "scripts/install-pdf-brochure-pricing.cjs"
       - "src/lib/pdf-brochure-pricing-review.ts"
       - "src/lib/brochures-store.ts"
       - "src/lib/itinerary-from-costing.ts"
@@ -34,6 +35,7 @@ jobs:
           cache: npm
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
+      - run: node --check scripts/install-pdf-brochure-pricing.cjs
       # Legacy repository's package-lock is not in sync with package.json;
       # install without modifying the checked-in lockfile in CI.
       - run: npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps
