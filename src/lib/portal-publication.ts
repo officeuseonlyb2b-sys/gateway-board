@@ -31,6 +31,25 @@ export async function approvePortalBrochureSnapshot(snapshotId: string, verifica
   if (!data.snapshotId || data.status !== decision) throw new Error("Snapshot review was not confirmed by the server.");
   return { id: data.snapshotId, status: data.status, version: data.version, approvedAt: data.approvedAt };
 }
+/** Submit the ORIGINAL PDF together with the explicit human-reviewed,
+ * per-person price matrix. Server hashes and retains the private PDF. */
+export async function persistReviewedPdfBrochureVersion(
+  brochure: BrochureVersion,
+  pdf: File,
+): Promise<{brochureVersionId: string; sourceSha256: string; snapshotHash: string}> {
+  if (pdf.type && pdf.type !== "application/pdf") throw new Error("Choose the original CRM PDF, not a screenshot.");
+  if (pdf.size > 15 * 1024 * 1024) throw new Error("Source PDF exceeds the 15MB private evidence limit.");
+  const data = await invoke<{brochureVersionId: string; sourceSha256: string; snapshotHash: string}>(
+    "persist-reviewed-pdf-brochure",
+    {brochure, pdfBase64: await asBase64(pdf), sourceFilename: pdf.name, humanReviewed: true},
+  );
+  if (data.brochureVersionId !== brochure.id ||
+      data.sourceSha256 !== brochure.source_quote_hash ||
+      !/^[a-f0-9]{64}$/.test(data.snapshotHash || ""))
+    throw new Error("Server did not confirm the exact source PDF and immutable Brochure snapshot.");
+  return data;
+}
+
 export async function persistAuthoritativeBrochureVersion(brochure: BrochureVersion, sourceQuote: SavedQuote): Promise<void> {
   const data = await invoke<{ brochureVersionId: string; snapshotHash: string }>("persist-brochure-version", { brochure, sourceQuote });
   if (data.brochureVersionId !== brochure.id || !data.snapshotHash) throw new Error("Authoritative Brochure persistence was not confirmed by the server.");
