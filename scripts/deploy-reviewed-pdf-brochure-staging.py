@@ -164,6 +164,8 @@ def main() -> None:
     for p in (FUNCTIONS / "_shared/employee-auth.ts", FUNCTIONS / "_shared/portal-snapshot.ts"):
         if not p.is_file():
             raise RuntimeError(f"STOP: existing function dependency missing: {p}")
+    if TARGET.exists() and (TARGET.is_symlink() or not TARGET.is_file()):
+        raise RuntimeError("STOP: Unexpected existing Edge Function target is not a regular file.")
     original = {p:p.read_text() for p in (MAIN, BRIDGE, OUTER)}
     proposed = {
         MAIN: updated_main(original[MAIN]),
@@ -174,6 +176,9 @@ def main() -> None:
         if text.count(NEW_FN) != 1:
             raise RuntimeError(f"STOP: new function registration not unique in {p}")
     print("PASS: Staging identity, existing dependencies, and all three routing anchors verified.")
+    if os.getenv("CRM_PDF_STAGING_PREFLIGHT_ONLY") == "1":
+        print("PASS: READ-ONLY staging preflight. No files, database objects, or containers changed.")
+        return
     # The SQL is additive/idempotent and transactional. No production DB is accessed.
     command(["docker", "exec", "-i", DB_CONTAINER, "psql", "-X", "-v",
              "ON_ERROR_STOP=1", "-U", "postgres", "-d", DB],
