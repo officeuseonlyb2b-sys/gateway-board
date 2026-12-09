@@ -199,7 +199,7 @@ function ItineraryMasterPage() {
   useEffect(() => {
     if (!record.importIdentity?.startsWith("crm-pdf-review:") || record.brochureVersionId) return;
     let active = true;
-    void loadOriginalReviewPdf(record.importIdentity).then(async (file) => {
+    void loadOriginalReviewPdf(record.importIdentity, user?.id).then(async (file) => {
       if (!active || !file) return;
       assertOriginalPdfFile(file);
       const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
@@ -209,7 +209,7 @@ function ItineraryMasterPage() {
       console.warn("Original PDF cannot be restored or differs from this itinerary", error);
     });
     return () => { active = false; };
-  }, [record.id, record.importIdentity, record.brochureVersionId]);
+  }, [record.id, record.importIdentity, record.brochureVersionId, user?.id]);
 
   useEffect(() => {
     if (!record.portalSnapshot?.id) return;
@@ -501,7 +501,7 @@ function ItineraryMasterPage() {
       assertOriginalPdfFile(file);
       const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
       assertOriginalReviewMatchesItinerary(parsed.data, record);
-      await cacheOriginalReviewPdf(record.importIdentity, file);
+      await cacheOriginalReviewPdf(record.importIdentity, file, user?.id);
       setPdfSourceFile(file);
       toast.success("Original PDF matched this itinerary and all saved package rates. Ready for server verification; no itinerary content was replaced.");
     } catch (error) {
@@ -594,7 +594,7 @@ function ItineraryMasterPage() {
       setPdfImportSummary(parsed);
       if (source.importIdentity?.startsWith("crm-pdf-review:")) {
         try {
-          await cacheOriginalReviewPdf(source.importIdentity, file);
+          await cacheOriginalReviewPdf(source.importIdentity, file, user?.id);
         } catch (error) {
           // Browser storage can be disabled. In-memory submission remains safe.
           console.warn("Original PDF local recovery cache unavailable", error);
@@ -648,7 +648,7 @@ function ItineraryMasterPage() {
       return toast.error("Save & link the matching CRM Cloud Programme before submitting its pricing.");
     setPdfPricingSubmitting(true);
     try {
-      const original = pdfSourceFile || await loadOriginalReviewPdf(record.importIdentity);
+      const original = pdfSourceFile || await loadOriginalReviewPdf(record.importIdentity, user?.id);
       if (!original) throw new Error("Attach the original CRM PDF using the button below; it will NOT re-import or reset this itinerary.");
       assertOriginalPdfFile(original);
       const bytes = await original.arrayBuffer();
@@ -681,7 +681,7 @@ function ItineraryMasterPage() {
       setRecords(items => [next, ...items.filter(item => item.id !== next.id)]);
       // Private server evidence is now retained, so remove local PDF bytes.
       setPdfSourceFile(null);
-      void removeOriginalReviewPdf(record.importIdentity).catch((error) => {
+      void removeOriginalReviewPdf(record.importIdentity, user?.id).catch((error) => {
         console.warn("Could not purge local PDF evidence cache after server confirmation", error);
       });
       toast.success("Original PDF and " + brochure.scenarios.length + " exact package rates saved as Brochure Costing — Ready for Review. Independent approval still required.", { duration: 9000 });
