@@ -83,4 +83,17 @@ except RuntimeError:
     pass
 else:
     raise AssertionError("Unexpected bridge router should refuse the edit")
+# Only the existing staging database owner may perform the additive migration.
+# Assert that the deploy helper uses the verified owner role, not local postgres.
+assert module.MIGRATION_ROLE == "supabase_admin"
+seen = []
+original_command = module.command
+try:
+    module.command = lambda args, **kw: seen.append(args) or "READY"
+    assert module.db("SELECT 1;",module.MIGRATION_ROLE) == "READY"
+finally:
+    module.command = original_command
+assert seen and seen[0][seen[0].index("-U")+1] == "supabase_admin"
+assert seen[0][seen[0].index("-d")+1] == "crm_migration_test"
+
 print("PASS: Staging reviewed-PDF function allowlist and both API routes; idempotence, exact-match guards.")
