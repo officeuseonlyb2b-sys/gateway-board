@@ -14,21 +14,55 @@ main = '''const allowedFunctions = new Set([
 ]);'''
 bridge = '''http:
   routers:
-      crm-portal-publication:
-        entryPoints:
-        - web
-        rule: Path(`/functions/v1/persist-brochure-version`)
+    crm-staging-health:
+      entryPoints:
+      - web
+      rule: PathPrefix(`/auth/v1`) || Path(`/functions/v1/employee-login`)
+      service: crm-staging-gateway
+    crm-portal-publication:
+      entryPoints:
+      - web
+      rule: Path(`/functions/v1/persist-brochure-version`) || Path(`/functions/v1/submit-portal-brochure-snapshot`)
+        || Path(`/functions/v1/get-portal-brochure-snapshot`) || Path(`/functions/v1/approve-portal-brochure-snapshot`)
+        || Path(`/functions/v1/list-portal-brochure-approval-queue`) || Path(`/functions/v1/publish-portal-package`)
+        || Path(`/functions/v1/portal-public-packages`) || Path(`/functions/v1/portal-price-options`)
+        || Path(`/functions/v1/portal-price-lookup`)
         || Path(`/functions/v1/upload-reviewed-brochure-pdf`)
-        service: crm-staging-gateway
+      service: crm-staging-gateway
+      priority: 200
+  services:
+    crm-staging-gateway:
+      loadBalancer:
+        servers:
+        - url: http://enchanting-crm-staging-kong:8000
 '''
 outer = '''http:
   routers:
-      crm-portal-publication-outer:
-        entryPoints:
-        - https
-        rule: Host(`crm-api.enchantingmp.com`) && (Path(`/functions/v1/persist-brochure-version`)
+    crm-api-staging-health:
+      entryPoints:
+      - https
+      rule: Host(`crm-api.enchantingmp.com`) && PathPrefix(`/rest/v1`)
+      service: crm-api-staging-health
+    crm-portal-publication-outer:
+      entryPoints:
+      - https
+      rule: Host(`crm-api.enchantingmp.com`) && (Path(`/functions/v1/persist-brochure-version`)
+        || Path(`/functions/v1/submit-portal-brochure-snapshot`) || Path(`/functions/v1/get-portal-brochure-snapshot`)
+        || Path(`/functions/v1/approve-portal-brochure-snapshot`) || Path(`/functions/v1/list-portal-brochure-approval-queue`)
+        || Path(`/functions/v1/publish-portal-package`) || Path(`/functions/v1/portal-public-packages`)
+        || Path(`/functions/v1/portal-price-options`) || Path(`/functions/v1/portal-price-lookup`)
           || Path(`/functions/v1/upload-reviewed-brochure-pdf`))
-        service: crm-api-staging-health
+      service: crm-api-staging-health
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+      - crm-staging-cors
+      priority: 200
+  services:
+    crm-api-staging-health:
+      loadBalancer:
+        servers:
+        - url: http://enchanting-crm-staging-https-bridge:8080
 '''
 for original, patch in (
     (main, module.updated_main),
