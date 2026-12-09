@@ -8,6 +8,10 @@ on:
       - "scripts/test-three-page-pdf-prices.mjs"
       - "scripts/install-pdf-brochure-pricing.cjs"
       - "scripts/install-crm-portal-link-recovery.cjs"
+      - "scripts/install-pdf-original-evidence-recovery.cjs"
+      - "scripts/test-pdf-original-evidence.mjs"
+      - "src/lib/pdf-original-evidence-verify.ts"
+      - "src/lib/pdf-original-evidence-cache.ts"
       - "scripts/deploy-reviewed-pdf-brochure-staging.py"
       - "scripts/deploy-portal-public-read-staging.py"
       - "scripts/test-portal-public-read-staging.py"
@@ -45,6 +49,7 @@ jobs:
           cache: npm
       - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
       - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
+      - run: node --experimental-strip-types scripts/test-pdf-original-evidence.mjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
       - run: node --check scripts/install-crm-portal-link-recovery.cjs
       - run: git fetch --no-tags origin fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209
