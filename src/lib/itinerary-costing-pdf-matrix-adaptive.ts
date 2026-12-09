@@ -1,6 +1,6 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import type { PdfCostingDraft, PdfQuoteFragment } from "@/lib/itinerary-costing-pdf";
-import { extractReviewedPdfCommercialPrices } from "@/lib/pdf-reviewed-commercial-prices";
+import { extractReviewedPdfCommercialPrices } from "./pdf-reviewed-commercial-prices.ts";
 
 /**
  * The three-page CRM Standard Hotel Mode has a very wide commercial matrix.
