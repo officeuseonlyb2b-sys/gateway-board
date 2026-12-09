@@ -1176,10 +1176,10 @@ function ItineraryMasterPage() {
             </div>
             <section className="mt-3 rounded-lg border bg-white p-3">
               <h3 className="flex items-center gap-2 text-xs font-bold"><FileSpreadsheet className="h-4 w-4" />Linked Brochure Pricing</h3>
-              {record.costingQuoteId && selectedQuote && linkedPricingVersion ? <>
+              {record.costingQuoteId && linkedPricingVersion ? <>
                 <dl className="mt-2 space-y-1 text-[10px]">
                   <InfoLine label="Programme / route" value={`${selectedProgramme?.code || record.programmeCode} · ${record.routingFingerprint || "Routing identity unavailable"}`} />
-                  <InfoLine label="Costing snapshot" value={`${selectedQuote.display_number || selectedQuote.quote_number} · Costing V${selectedQuote.version}`} />
+                  <InfoLine label="Costing snapshot" value={selectedQuote ? `${selectedQuote.display_number || selectedQuote.quote_number} · Costing V${selectedQuote.version}` : `Verified PDF · ${(record.sourcePdfSha256 || "").slice(0, 12)}…`} />
                   <InfoLine label="Brochure version" value={`V${linkedPricingVersion.version} · ${linkedPricingVersion.status}`} />
                   <InfoLine label="Published version" value={publishedPricingVersion ? `V${publishedPricingVersion.version}` : "No published version"} />
                   <InfoLine label="Pax range" value={`${linkedPricingVersion.pax_min}–${linkedPricingVersion.pax_max}`} />
@@ -1191,7 +1191,7 @@ function ItineraryMasterPage() {
                   <InfoLine label="Occupancies" value={Array.from(new Set(linkedPricingVersion.scenarios.map((scenario) => scenario.occupancy))).join(", ") || "None"} />
                   <InfoLine label="Validity" value={`${linkedPricingVersion.validity_from || "—"} → ${linkedPricingVersion.validity_till || "—"}`} />
                 </dl>
-                <details className="mt-2 rounded border bg-slate-50 p-2 text-[10px]"><summary className="cursor-pointer font-semibold">Read saved commercial snapshot (no recalculation)</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap">{JSON.stringify({ sourceQuoteId: selectedQuote.id, costingVersion: selectedQuote.version, rateSheetRows: selectedQuote.rate_sheet_rows || [], totals: selectedQuote.totals, inclusions: selectedQuote.inclusions, savedScenarios: selectedQuote.scenarios || [], hotelAndServiceSelections: { hotelOptions: selectedQuote.draft_snapshot?.hotel_options, transport: selectedQuote.draft_snapshot?.transport, meals: selectedQuote.draft_snapshot?.meal_selections, landServices: { guides: selectedQuote.draft_snapshot?.guides, entrances: selectedQuote.draft_snapshot?.entrances, activities: selectedQuote.draft_snapshot?.activities, miscellaneous: selectedQuote.draft_snapshot?.misc } } }, null, 2)}</pre></details>
+                {selectedQuote && <details className="mt-2 rounded border bg-slate-50 p-2 text-[10px]"><summary className="cursor-pointer font-semibold">Read saved commercial snapshot (no recalculation)</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap">{JSON.stringify({ sourceQuoteId: selectedQuote.id, costingVersion: selectedQuote.version, rateSheetRows: selectedQuote.rate_sheet_rows || [], totals: selectedQuote.totals, inclusions: selectedQuote.inclusions, savedScenarios: selectedQuote.scenarios || [], hotelAndServiceSelections: { hotelOptions: selectedQuote.draft_snapshot?.hotel_options, transport: selectedQuote.draft_snapshot?.transport, meals: selectedQuote.draft_snapshot?.meal_selections, landServices: { guides: selectedQuote.draft_snapshot?.guides, entrances: selectedQuote.draft_snapshot?.entrances, activities: selectedQuote.draft_snapshot?.activities, miscellaneous: selectedQuote.draft_snapshot?.misc } } }, null, 2)}</pre></details>}
                 <div className="mt-3 border-t pt-2">
                   <p className="text-[10px] font-semibold">Exact published-price preview</p>
                   <div className="mt-2 grid grid-cols-2 gap-1.5">
