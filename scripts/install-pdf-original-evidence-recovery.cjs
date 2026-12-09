@@ -78,7 +78,7 @@ ui=replace(ui,
 for(const required of ["Attach Original PDF — Keep Existing Itinerary",
   "assertOriginalReviewMatchesItinerary(fresh.data, record)",
   "const original = pdfSourceFile || await loadOriginalReviewPdf",
-  "cacheOriginalReviewPdf(source.importIdentity, file)"]){
+  "cacheOriginalReviewPdf(source.importIdentity, file, user?.id)"]){
  if(!ui.includes(required))throw Error("Final source integrity guard failed: "+required);
 }
 const targets=[[uiPath,ui]];
