@@ -58,7 +58,7 @@ def update_router(text, marker, block):
         if text.count(marker) != 1 or text.count(BANNER_PREFIX) != 1:
             raise RuntimeError("STOP: Existing public-media router requires manual review")
         return text
-    anchor = re.compile(r"(?m)^  services:\s*$")
+    anchor = re.compile(r"(?m)^  services:[ \\t]*$")
     if len(anchor.findall(text)) != 1:
         raise RuntimeError("STOP: Unexpected Traefik router/service structure")
     return anchor.sub(block + "  services:",text,count=1)
