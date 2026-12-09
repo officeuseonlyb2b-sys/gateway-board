@@ -51,7 +51,7 @@ jobs:
           const p = "src/lib/itinerary-from-costing.ts";
           const source = fs.readFileSync(p, "utf8");
           const start = source.indexOf("  // A privately retained original PDF");
-          const end = source.indexOf("  return Boolean(\\n    quote && version", start);
+          const end = source.indexOf("  return Boolean(\n    quote && version", start);
           if (start < 0 || end <= start) throw new Error("Test guard anchors changed");
           fs.writeFileSync(p, source.slice(0, start) + source.slice(end));
           NODE
