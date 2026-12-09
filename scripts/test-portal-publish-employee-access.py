@@ -9,7 +9,7 @@ helper=(root/"supabase/functions/_shared/employee-auth.ts").read_text()
 if not "requireActiveEmployee(request, admin)" in func:
     raise AssertionError("Missing active linked CRM employee backend auth gate")
 assert 'data?.role !== "Super Admin"' not in func
-assert 'data.active !== true' in helper
+assert 'employee.active === true' in helper
 assert 'employee.account_status === "Active"' in helper
 assert 'employee.employee_status !== "Exited"' in helper
 assert 'data.user.id' in helper
