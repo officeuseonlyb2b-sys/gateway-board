@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -107,6 +107,7 @@ const importContentLabels: Record<ImportContentField, string> = {
 
 function ItineraryMasterPage() {
   const searchParams = Route.useSearch();
+  const navigate = useNavigate();
   const [programmes, setProgrammes] = useState<SavedProgram[]>([]);
   const costingDrafts = useDrafts();
   const localQuotes = useSavedQuotes();
@@ -378,6 +379,10 @@ function ItineraryMasterPage() {
     });
   };
   const startNew = () => {
+    // Clear an explicit Edit link after creating a new draft. Otherwise a
+    // refresh could silently reopen the previously published itinerary.
+    appliedSearchRef.current = "";
+    void navigate({ to: "/brochures/itineraries", search: {}, replace: true });
     setRecord(newItinerary(undefined, actor));
     setHasSelection(false);
     setProgrammeSearch("");
