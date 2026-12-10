@@ -184,10 +184,9 @@ function ItineraryMasterPage() {
       .then((items) => {
         if (!mounted) return;
         setRecords(items);
-        if (items[0]) {
-          setRecord(items[0]);
-          setHasSelection(true);
-        }
+        // Open the Builder on a clean form by default. Saved packages remain
+        // available through Programme-wise Brochures / explicit itinerary links.
+        // Never silently re-open yesterday's published package on a new visit.
       })
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not load itinerary records."))
       .finally(() => mounted && setLoading(false));
@@ -446,8 +445,12 @@ function ItineraryMasterPage() {
       const receipt = await publishItineraryToPortal(record, linkedPricingVersion, record.portalSnapshot.id);
       const published = { ...record, status: "Published" as const, portalPublication: { packageId: receipt.packageId, revision: receipt.version, url: receipt.url, status: receipt.status, publishedAt: new Date().toISOString() }, updatedAt: new Date().toISOString(), updatedBy: actor };
       await saveItinerary(published);
-      setRecord(published); setRecords((current) => current.map((item) => item.id === published.id ? published : item));
-      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}`);
+      setRecords((current) => [published, ...current.filter((item) => item.id !== published.id)].sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)));
+      // Clear only the editor AFTER the protected publisher confirms receipt
+      // and the exact published content has been saved in IndexedDB.
+      // No Brochure version, original PDF, banner, or approval is deleted.
+      startNew();
+      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}. A fresh itinerary is ready; open the published brochure from Programme-wise Brochures to edit content.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : "Portal publication failed; nothing was reported as published."); }
     finally { setPublishingPortal(false); }
   };
