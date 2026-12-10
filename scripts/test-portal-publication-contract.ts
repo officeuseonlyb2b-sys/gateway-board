@@ -11,9 +11,11 @@ assert.match(validationErrors({ ...input, brochure: { ...brochure, coverage_warn
 assert.match(validationErrors({ ...input, brochure: { ...brochure, id: "other" } }).join(" "), /does not match/);
 const publicDto = publicPayload(input, { url: "https://example.test/banner.png", bucket: "portal-package-banners-public", path: "a/banner.png", version: "v1" });
 assert.equal(publicDto.media.banner.url, "https://example.test/banner.png");
+assert.equal(publicDto.overview, itinerary.overview, "Approved CRM Overview must appear in the public DTO instead of private source facts.");
 assert.equal(publicDto.itineraries[0].body, "Arrive\nMuseum\nWalk");
 assert.equal(JSON.stringify(publicDto).match(/supplier|markup|commission|group_total|price_per_person/gi), null);
 const sameContentDifferentUrl = { ...publicDto, media: { ...publicDto.media, banner: { ...publicDto.media.banner, url: "https://other.test/new-signed-url" } } };
 assert.equal(await publicationContentHash(publicDto), await publicationContentHash(sameContentDifferentUrl), "generated banner URL does not create a new revision");
 assert.notEqual(await publicationContentHash(publicDto), await publicationContentHash({ ...publicDto, title: "Changed public content" }), "changed public content creates a new revision");
+assert.notEqual(await publicationContentHash(publicDto), await publicationContentHash({ ...publicDto, overview: "Updated overview" }), "edited CRM Overview creates a new revision without pricing changes");
 console.log("portal publication contract tests passed");
