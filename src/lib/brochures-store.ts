@@ -37,6 +37,8 @@ export interface BrochureVersion {
   validity_till: string;
   source_quote_id: string;
   source_quote_hash?: string;
+  /** Server-verified original CRM PDF; not a fabricated quotation. */
+  source_kind?: "Reviewed PDF";
   route_fingerprint?: string;
   scenarios: BrochureScenario[];
   validation_errors: string[];
@@ -312,6 +314,31 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
     }),
   );
 }
+/** Only persist a PDF-origin Brochure locally AFTER the protected server
+ * confirms the immutable source document and reviewed pricing version. */
+export async function saveServerConfirmedPdfBrochureVersion(
+  version: BrochureVersion,
+): Promise<BrochureVersion> {
+  if (version.source_kind !== "Reviewed PDF" ||
+      !version.source_quote_hash || !/^[a-f0-9]{64}$/.test(version.source_quote_hash) ||
+      version.source_quote_id !== "pdf:sha256:" + version.source_quote_hash ||
+      version.status !== "Ready for Review" ||
+      version.validation_errors.length)
+    throw new Error("Server-confirmed reviewed PDF Brochure identity is invalid.");
+  const records = await allBrochures();
+  const existing = records.find((item) => item.id === version.id);
+  if (existing) {
+    if (JSON.stringify(existing) !== JSON.stringify(version))
+      throw new Error("Saved PDF Brochure versions are immutable.");
+    return existing;
+  }
+  const saved = await putAndVerifyLargeRecord(version, brochureLibraryStore);
+  indexedBrochureCache.set(saved.id, saved);
+  refreshCache();
+  listeners.forEach((listener) => listener());
+  return saved;
+}
+
 export async function createBrochureFromQuote(
   quote: SavedQuote,
   createdBy: string,

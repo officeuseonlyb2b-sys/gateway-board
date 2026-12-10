@@ -1,0 +1,224 @@
+name: CRM Brochure PDF adaptive parser regression
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/itinerary-costing-pdf.ts"
+      - "src/lib/itinerary-costing-pdf-matrix-adaptive.ts"
+      - "scripts/test-three-page-pdf-prices.mjs"
+      - "scripts/install-pdf-brochure-pricing.cjs"
+      - "scripts/install-crm-portal-link-recovery.cjs"
+      - "scripts/install-pdf-original-evidence-recovery.cjs"
+      - "scripts/install-sales-itinerary-builder-access.cjs"
+      - "scripts/install-portal-approval-status-sync.cjs"
+      - "scripts/test-portal-approval-status-sync.mjs"
+      - "scripts/test-brochure-workflow-improvements.mjs"
+      - "scripts/install-brochure-workflow-improvements.cjs"
+      - "scripts/deploy-portal-overview-staging.py"
+      - "scripts/test-portal-publication-contract.ts"
+      - "supabase/functions/_shared/portal-publication.ts"
+      - "src/routes/_authenticated/brochures.tsx"
+      - "scripts/test-sales-itinerary-builder-access.mjs"
+      - "src/lib/crm/access.ts"
+      - "scripts/install-pdf-original-evidence-recovery.cjs"
+      - "scripts/test-pdf-original-evidence.mjs"
+      - "src/lib/pdf-original-evidence-verify.ts"
+      - "src/lib/pdf-original-evidence-cache.ts"
+      - "scripts/deploy-reviewed-pdf-brochure-staging.py"
+      - "scripts/deploy-brochure-rpc-service-role-gate.py"
+      - "scripts/deploy-portal-publish-employee-access-staging.py"
+      - "scripts/test-portal-publish-employee-access.py"
+      - "supabase/functions/publish-portal-package/index.ts"
+      - "scripts/test-brochure-rpc-service-role-gate.py"
+      - "staging-only-migrations/20261209160000_brochure_rpc_service_role_gate.sql"
+      - "scripts/deploy-portal-public-read-staging.py"
+      - "scripts/test-portal-public-read-staging.py"
+      - "staging-only-migrations/20261209150000_portal_public_read_boundary.sql"
+      - "scripts/test-staging-reviewed-pdf-deployment.py"
+      - "supabase/functions/persist-reviewed-pdf-brochure/index.ts"
+      - "staging-only-migrations/20261209130000_pdf_pricing_review_evidence.sql"
+      - "src/lib/pdf-brochure-pricing-review.ts"
+      - "src/lib/brochures-store.ts"
+      - "src/lib/itinerary-from-costing.ts"
+      - "src/lib/portal-publication.ts"
+      - "src/lib/pdf-programme-connection.ts"
+      - "src/lib/pdf-reviewed-commercial-prices.ts"
+      - "src/lib/pdf-brochure-pricing-review.ts"
+      - "src/lib/pdf-routing-review.ts"
+      - "src/lib/pdf-existing-programme-match.ts"
+      - "src/routes/_authenticated/brochures/itineraries.tsx"
+      - "scripts/test-three-page-pdf-autofill.mjs"
+      - ".github/workflows/three-page-pdf-parser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  matrix-pdf-parser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: node --experimental-strip-types scripts/test-three-page-pdf-autofill.mjs
+      - run: node --experimental-strip-types scripts/test-three-page-pdf-prices.mjs
+      - run: node --experimental-strip-types scripts/test-pdf-original-evidence.mjs
+      - run: node scripts/test-sales-itinerary-builder-access.mjs
+      - run: node scripts/test-portal-approval-status-sync.mjs
+      - run: node scripts/test-brochure-workflow-improvements.mjs
+      - run: node --experimental-strip-types scripts/test-portal-publication-contract.ts
+      - run: node --check scripts/install-brochure-workflow-improvements.cjs
+      - run: python3 -m py_compile scripts/deploy-portal-overview-staging.py
+      - run: git fetch --no-tags origin fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209
+      - run: CRM_BROCHURE_WORKFLOW_PREFLIGHT_ONLY=1 node scripts/install-brochure-workflow-improvements.cjs
+      - run: node --check scripts/install-portal-approval-status-sync.cjs
+      - run: node --check scripts/install-sales-itinerary-builder-access.cjs
+      - run: node --check scripts/install-pdf-brochure-pricing.cjs
+      - run: node --check scripts/install-crm-portal-link-recovery.cjs
+      - run: node --check scripts/install-pdf-original-evidence-recovery.cjs
+      - run: git fetch --no-tags origin fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209
+      - run: CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
+      - run: CRM_PDF_EVIDENCE_PREFLIGHT_ONLY=1 node scripts/install-pdf-original-evidence-recovery.cjs
+      - run: CRM_ITINERARY_ACCESS_PREFLIGHT_ONLY=1 node scripts/install-sales-itinerary-builder-access.cjs
+      - name: Validate portal recovery against the actual previous local CRM source
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-itineraries.tsx
+          cp src/lib/portal-publication.ts /tmp/updated-portal-publication.ts
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/lib/portal-publication.ts > src/lib/portal-publication.ts
+          CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
+          cmp src/routes/_authenticated/brochures/itineraries.tsx <(git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/routes/_authenticated/brochures/itineraries.tsx)
+          mv /tmp/updated-itineraries.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-portal-publication.ts src/lib/portal-publication.ts
+
+      - name: Verify CRM installer preserves unrelated local PDF import edits
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-itineraries-drift.tsx
+          cp src/lib/portal-publication.ts /tmp/updated-portal-drift.ts
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          git show b48d5dc39088635cfcf6a34112e84d8505569f9e:src/lib/portal-publication.ts > src/lib/portal-publication.ts
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const before="      setRecord(populated);\n      setHasSelection(false);";
+          const s=fs.readFileSync(p,"utf8");
+          if(s.split(before).length!==2)throw new Error("PDF import test anchor changed");
+          fs.writeFileSync(p,s.replace(before,
+            "      setRecord(populated);\n      // Local UI instrumentation must survive recovery.\n      setHasSelection(false);"));
+          NODE
+          CRM_PORTAL_LINK_PREFLIGHT_ONLY=1 node scripts/install-crm-portal-link-recovery.cjs
+          grep -q 'Local UI instrumentation must survive recovery' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-itineraries-drift.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-portal-drift.ts src/lib/portal-publication.ts
+
+      - name: Test original-PDF installer against pre-fix CRM with unrelated local changes
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-pdf-recovery.tsx
+          git show 52c8426:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const source=fs.readFileSync(p,"utf8");
+          const marker="      setPdfSourceFile(file);";
+          if(source.split(marker).length!==2)throw new Error("Local PDF import drift test anchor changed");
+          fs.writeFileSync(p,source.replace(marker,"      // Preserve unrelated CRM local logging.\n"+marker));
+          NODE
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/legacy-pdf-recovery.tsx
+          CRM_PDF_EVIDENCE_PREFLIGHT_ONLY=1 node scripts/install-pdf-original-evidence-recovery.cjs
+          cmp /tmp/legacy-pdf-recovery.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-pdf-recovery.tsx src/routes/_authenticated/brochures/itineraries.tsx
+      - run: python3 scripts/test-staging-reviewed-pdf-deployment.py
+      - run: python3 scripts/test-brochure-rpc-service-role-gate.py
+      - run: python3 scripts/test-portal-publish-employee-access.py
+      - run: python3 scripts/test-portal-public-read-staging.py
+      - name: Validate installer against older Brochure schema without writing files
+        run: |
+          git fetch --no-tags origin "fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209"
+          cp src/lib/brochures-store.ts /tmp/crm-original-brochures-store.ts
+          node -e 'const fs=require("fs");const p="src/lib/brochures-store.ts";const s=fs.readFileSync(p,"utf8");fs.writeFileSync(p,s.replace(/^\s*source_quote_hash\?: string;\s*$/m,"").replace(/^\s*source_kind\?: "Reviewed PDF";\s*$/m,""));'
+          ! grep -q 'source_quote_hash?: string;' src/lib/brochures-store.ts
+          cp src/lib/brochures-store.ts /tmp/crm-legacy-brochures-store.ts
+          # Also recreate the LOCAL CRM's original eligibility function, which
+          # does not have the Reviewed PDF guard. This was the second local blocker.
+          cp src/lib/itinerary-from-costing.ts /tmp/crm-original-eligibility.ts
+          node - <<'NODE'
+          const fs = require("fs");
+          const p = "src/lib/itinerary-from-costing.ts";
+          const source = fs.readFileSync(p, "utf8");
+          const start = source.indexOf("  // A privately retained original PDF");
+          const end = source.indexOf("  return Boolean(\n    quote && version", start);
+          if (start < 0 || end <= start) throw new Error("Test guard anchors changed");
+          fs.writeFileSync(p, source.slice(0, start) + source.slice(end));
+          NODE
+          cp src/lib/itinerary-from-costing.ts /tmp/crm-legacy-eligibility.ts
+          CRM_PDF_INSTALL_PREFLIGHT_ONLY=1 node scripts/install-pdf-brochure-pricing.cjs
+          cmp /tmp/crm-legacy-brochures-store.ts src/lib/brochures-store.ts
+          cmp /tmp/crm-legacy-eligibility.ts src/lib/itinerary-from-costing.ts
+          mv /tmp/crm-original-brochures-store.ts src/lib/brochures-store.ts
+          mv /tmp/crm-original-eligibility.ts src/lib/itinerary-from-costing.ts
+
+      # Legacy repository's package-lock is not in sync with package.json;
+      # install without modifying the checked-in lockfile in CI.
+      - run: npm install --package-lock=false --no-audit --no-fund --legacy-peer-deps
+      - name: Apply original PDF recovery installer to pre-fix CRM and build
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/updated-pdf-recovery-build.tsx
+          git show 52c8426:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const content=fs.readFileSync(p,"utf8");
+          const target="      setPdfSourceFile(file);";
+          if(content.split(target).length!==2)throw new Error("Original CRM import marker changed");
+          fs.writeFileSync(p,content.replace(target,
+            "      // CRM local custom code MUST remain.\n"+target));
+          NODE
+          node scripts/install-pdf-original-evidence-recovery.cjs
+          grep -q 'Attach Original PDF — Keep Existing Itinerary' src/routes/_authenticated/brochures/itineraries.tsx
+          grep -q 'CRM local custom code MUST remain' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/updated-pdf-recovery-build.tsx src/routes/_authenticated/brochures/itineraries.tsx
+      - name: Test Sales Builder fix against original route guard and local customization
+        run: |
+          cp src/lib/crm/access.ts /tmp/updated-itinerary-access.ts
+          git show ac10b9af29dd9546d1924f1235b1caa0259cfdaa:src/lib/crm/access.ts > src/lib/crm/access.ts
+          node - <<'NODE'
+          const fs=require('fs');
+          const p='src/lib/crm/access.ts';
+          const before='  if (common.includes(path)) return true;';
+          const s=fs.readFileSync(p,'utf8');
+          if(s.split(before).length!==2)throw Error('Pre-fix local role guard differs');
+          fs.writeFileSync(p,s.replace(before,
+            '  // Unrelated local CRM access customization must be retained.\n'+before));
+          NODE
+          cp src/lib/crm/access.ts /tmp/legacy-itinerary-access.ts
+          CRM_ITINERARY_ACCESS_PREFLIGHT_ONLY=1 node scripts/install-sales-itinerary-builder-access.cjs
+          cmp /tmp/legacy-itinerary-access.ts src/lib/crm/access.ts
+          node scripts/install-sales-itinerary-builder-access.cjs
+          grep -q 'Unrelated local CRM access customization must be retained' src/lib/crm/access.ts
+          grep -q 'if (path === "/brochures/itineraries") return isSalesRole(profile.role);' src/lib/crm/access.ts
+          mv /tmp/updated-itinerary-access.ts src/lib/crm/access.ts
+      - name: Test approval status installer against pre-fix callback while preserving local UI changes
+        run: |
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/approval-new-ui.tsx
+          git show 8e9f5a306d9f915d570024e24214e454efdaa952:src/routes/_authenticated/brochures/itineraries.tsx > src/routes/_authenticated/brochures/itineraries.tsx
+          node - <<'NODE'
+          const fs=require("fs");
+          const p="src/routes/_authenticated/brochures/itineraries.tsx";
+          const anchor="  const approveQueueSnapshot = async () => {";
+          const code=fs.readFileSync(p,"utf8");
+          if(code.split(anchor).length!==2)throw Error("Old CRM review callback has shifted");
+          fs.writeFileSync(p,code.replace(anchor,"  // Keep unrelated local UI changes.\n"+anchor));
+          NODE
+          cp src/routes/_authenticated/brochures/itineraries.tsx /tmp/approval-old-ui.tsx
+          CRM_PORTAL_APPROVAL_STATUS_PREFLIGHT_ONLY=1 node scripts/install-portal-approval-status-sync.cjs
+          cmp /tmp/approval-old-ui.tsx src/routes/_authenticated/brochures/itineraries.tsx
+          node scripts/install-portal-approval-status-sync.cjs
+          grep -q "Keep unrelated local UI changes" src/routes/_authenticated/brochures/itineraries.tsx
+          grep -q 'const server = await approvePortalBrochureSnapshot(snapshotId' src/routes/_authenticated/brochures/itineraries.tsx
+          mv /tmp/approval-new-ui.tsx src/routes/_authenticated/brochures/itineraries.tsx
+      - run: npm run build:dev

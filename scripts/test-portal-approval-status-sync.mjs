@@ -1,0 +1,24 @@
+import fs from "node:fs";
+import assert from "node:assert/strict";
+
+const ui = fs.readFileSync("src/routes/_authenticated/brochures/itineraries.tsx", "utf8");
+const installer=fs.readFileSync("scripts/install-portal-approval-status-sync.cjs","utf8");
+const start = ui.indexOf("  const approveQueueSnapshot = async () => {");
+const end = ui.indexOf("  const uploadBanner = async (file?: File) => {",start);
+assert(start > 0 && end > start, "Exact queue handler exists");
+const handler=ui.slice(start,end);
+assert(handler.includes("const server = await approvePortalBrochureSnapshot(snapshotId"),"Must trust only protected server receipt");
+assert(handler.includes("record.portalSnapshot?.id === server.id"),"Do not grant approval to other itinerary snapshots");
+assert(handler.includes("current.portalSnapshot?.id === server.id"),"Do not overwrite current selection with other itinerary");
+assert(handler.includes("item.portalSnapshot?.id === server.id"),"Do not update other saved itinerary approval");
+assert(handler.includes("await saveItinerary(updated)"),"Persist verified approval to local itinerary");
+assert(handler.includes("Approved on server, but local"),"Never misreport server approval as failed");
+assert(ui.includes('if (record.portalSnapshot?.status !== "Approved")'),"Push must remain gated by approved status");
+assert(ui.includes('record.portalSnapshot?.status !== "Approved"'),"Push button must remain approval-gated");
+assert(ui.includes("validation.length"),"Publish payload validation still present");
+assert(ui.includes("linkedPricingCoverage?.readiness !== \"Ready\""),"Price coverage gate still present");
+assert(installer.includes("CRM_PORTAL_APPROVAL_STATUS_PREFLIGHT_ONLY"),"No-write preflight is provided");
+assert(installer.includes(".before-approval-sync-"),"Installer preserves local backup");
+assert(installer.includes("ROLLBACK: CRM reviewer handler restored"),"Installer restores on build failure");
+assert(installer.includes("current === old"),"Installer only patches the reviewed prior callback");
+console.log("PASS: Reviewer approval updates exactly the linked snapshot; approval, pricing and publishing guards preserved.");

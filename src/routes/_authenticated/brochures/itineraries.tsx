@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -34,6 +34,14 @@ import { parseItineraryWorkbook, type ItineraryImportPreview } from "@/lib/itine
 import { parseCompletedCostingUpload } from "@/lib/itinerary-costing-upload";
 import { parseBrochureCostingPdf, type PdfCostingDraft } from "@/lib/itinerary-costing-pdf";
 import { enrichPdfItineraryFromTourMaster } from "@/lib/pdf-tour-master-enrichment";
+import { listCloudRoutings, listCloudRoutingProgrammes } from "@/lib/crm-routing-registry";
+import { createReviewedPdfProgramme, linkVerifiedPdfProgramme } from "@/lib/pdf-programme-connection";
+import { createPdfBrochureReviewCandidate } from "@/lib/pdf-brochure-pricing-review";
+import { cacheOriginalReviewPdf, loadOriginalReviewPdf, removeOriginalReviewPdf } from "@/lib/pdf-original-evidence-cache";
+import { assertOriginalPdfFile, assertOriginalReviewMatchesItinerary } from "@/lib/pdf-original-evidence-verify";
+import { persistReviewedPdfBrochureVersion } from "@/lib/portal-publication";
+import { saveServerConfirmedPdfBrochureVersion } from "@/lib/brochures-store";
+import type { ReviewedPdfPrice } from "@/lib/pdf-reviewed-commercial-prices";
 import type { SavedQuote } from "@/lib/quotes-store";
 import { brochurePricingCoverage, lookupSavedBrochurePackagePrice, useBrochures, type PackagePriceResult, type RoomSharing } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
@@ -99,6 +107,7 @@ const importContentLabels: Record<ImportContentField, string> = {
 
 function ItineraryMasterPage() {
   const searchParams = Route.useSearch();
+  const navigate = useNavigate();
   const [programmes, setProgrammes] = useState<SavedProgram[]>([]);
   const costingDrafts = useDrafts();
   const localQuotes = useSavedQuotes();
@@ -128,6 +137,10 @@ function ItineraryMasterPage() {
   const [uploadedCosting, setUploadedCosting] = useState<SavedQuote | null>(null);
   const [pdfImportSummary, setPdfImportSummary] = useState<PdfCostingDraft | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfSourceFile, setPdfSourceFile] = useState<File | null>(null);
+  const [pdfEvidenceLoading, setPdfEvidenceLoading] = useState(false);
+  const [pdfPricingReviewed, setPdfPricingReviewed] = useState(false);
+  const [pdfPricingSubmitting, setPdfPricingSubmitting] = useState(false);
   const [tab, setTab] = useState<"plan" | "content">("plan");
   const [bannerUrl, setBannerUrl] = useState("");
   const [importPreview, setImportPreview] = useState<ItineraryImportPreview | null>(null);
@@ -152,6 +165,7 @@ function ItineraryMasterPage() {
   const workbookInput = useRef<HTMLInputElement>(null);
   const completedCostingInput = useRef<HTMLInputElement>(null);
   const pdfCostingInput = useRef<HTMLInputElement>(null);
+  const pdfEvidenceInput = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const appliedSearchRef = useRef("");
   const exportPdf = async (preview = false, mode: ItineraryPdfMode = "internal") => {
@@ -171,15 +185,31 @@ function ItineraryMasterPage() {
       .then((items) => {
         if (!mounted) return;
         setRecords(items);
-        if (items[0]) {
-          setRecord(items[0]);
-          setHasSelection(true);
-        }
+        // Open the Builder on a clean form by default. Saved packages remain
+        // available through Programme-wise Brochures / explicit itinerary links.
+        // Never silently re-open yesterday's published package on a new visit.
       })
       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Could not load itinerary records."))
       .finally(() => mounted && setLoading(false));
     return () => { mounted = false; };
   }, []);
+
+  // Recover the original reviewed file after a browser refresh. The cache is
+  // not a trusted source: reparse and match its actual rates to this itinerary.
+  useEffect(() => {
+    if (!record.importIdentity?.startsWith("crm-pdf-review:") || record.brochureVersionId) return;
+    let active = true;
+    void loadOriginalReviewPdf(record.importIdentity, user?.id).then(async (file) => {
+      if (!active || !file) return;
+      assertOriginalPdfFile(file);
+      const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
+      assertOriginalReviewMatchesItinerary(parsed.data, record);
+      if (active) setPdfSourceFile(file);
+    }).catch((error) => {
+      console.warn("Original PDF cannot be restored or differs from this itinerary", error);
+    });
+    return () => { active = false; };
+  }, [record.id, record.importIdentity, record.brochureVersionId, user?.id]);
 
   useEffect(() => {
     if (!record.portalSnapshot?.id) return;
@@ -203,9 +233,25 @@ function ItineraryMasterPage() {
   // saved routing source.
   useEffect(() => {
     let active = true;
-    const refresh = () => listExplicitlySavedRoutingProgrammes()
-      .then((items) => active && setProgrammes(items))
-      .catch((error: unknown) => active && toast.error(error instanceof Error ? error.message : "Could not load saved Itinerary Master routings."));
+    const refresh = async () => {
+      try {
+        const local = await listExplicitlySavedRoutingProgrammes();
+        // A PDF-created Programme is already canonical in CRM Cloud but can
+        // disappear from the local-only dropdown after browser reload.
+        // Include verified active Cloud routings without altering them.
+        let remote: SavedProgram[] = [];
+        try { remote = await listCloudRoutingProgrammes(); }
+        catch (error) {
+          console.warn("Could not refresh CRM Cloud Programme catalogue", error);
+        }
+        if (!active) return;
+        const byId = new Map(local.map((item) => [item.id, item]));
+        remote.filter((item) => item.status === "Active").forEach((item) => byId.set(item.id, item));
+        setProgrammes([...byId.values()].sort((a, b) => a.code.localeCompare(b.code)));
+      } catch (error) {
+        if (active) toast.error(error instanceof Error ? error.message : "Could not load saved Programme routings.");
+      }
+    };
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { active = false; window.removeEventListener("focus", refresh); };
@@ -313,6 +359,9 @@ function ItineraryMasterPage() {
     Boolean(record.startCity && record.endCity),
     record.days.length > 0,
   ].filter(Boolean).length;
+  const pdfPriceRows = (record.sourcePricing || []).filter((row): row is ReviewedPdfPrice =>
+    !!row && typeof row === "object" && "category" in row && row.category === "Package" &&
+    "sellingPrice" in row && typeof row.sellingPrice === "number" && row.sellingPrice > 0);
   const manualCoverage = [
     Boolean(record.overview.trim()),
     Boolean(record.banner),
@@ -330,22 +379,30 @@ function ItineraryMasterPage() {
     });
   };
   const startNew = () => {
+    // Clear an explicit Edit link after creating a new draft. Otherwise a
+    // refresh could silently reopen the previously published itinerary.
+    appliedSearchRef.current = "";
+    void navigate({ to: "/brochures/itineraries", search: {}, replace: true });
     setRecord(newItinerary(undefined, actor));
     setHasSelection(false);
     setProgrammeSearch("");
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setTab("plan");
     setPortalPreview(false);
   };
   const openRecord = (item: ItineraryRecord) => {
     setRecord(item);
     setHasSelection(true);
-    setProgrammeSearch("");
+    setProgrammeSearch(item.programmeCode ? item.programmeCode + " · " + item.programmeName : "");
     setCostingSearch("");
     setUploadedCosting(null);
     setPdfImportSummary(null);
+    setPdfSourceFile(null);
+    setPdfPricingReviewed(false);
     setPortalPreview(false);
   };
   const focusRecord = (item: ItineraryRecord, nextTab: "plan" | "content", preview = false) => {
@@ -393,8 +450,12 @@ function ItineraryMasterPage() {
       const receipt = await publishItineraryToPortal(record, linkedPricingVersion, record.portalSnapshot.id);
       const published = { ...record, status: "Published" as const, portalPublication: { packageId: receipt.packageId, revision: receipt.version, url: receipt.url, status: receipt.status, publishedAt: new Date().toISOString() }, updatedAt: new Date().toISOString(), updatedBy: actor };
       await saveItinerary(published);
-      setRecord(published); setRecords((current) => current.map((item) => item.id === published.id ? published : item));
-      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}`);
+      setRecords((current) => [published, ...current.filter((item) => item.id !== published.id)].sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)));
+      // Clear only the editor AFTER the protected publisher confirms receipt
+      // and the exact published content has been saved in IndexedDB.
+      // No Brochure version, original PDF, banner, or approval is deleted.
+      startNew();
+      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}. A fresh itinerary is ready; open the published brochure from Programme-wise Brochures to edit content.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : "Portal publication failed; nothing was reported as published."); }
     finally { setPublishingPortal(false); }
   };
@@ -415,8 +476,36 @@ function ItineraryMasterPage() {
   };
   const approveQueueSnapshot = async () => {
     if (!queueSnapshot?.id) return;
-    try { await approvePortalBrochureSnapshot(queueSnapshot.id, verificationMethod, attestationReference, reviewerRemarks); setApprovalQueue((items) => items.filter((item) => item.id !== queueSnapshot.id)); setQueueSnapshot(null); toast.success("Authoritative snapshot independently approved."); }
-    catch (error) { toast.error(error instanceof Error ? error.message : "Snapshot approval failed."); }
+    const snapshotId = queueSnapshot.id;
+    try {
+      const server = await approvePortalBrochureSnapshot(snapshotId, verificationMethod, attestationReference, reviewerRemarks);
+      // The queue reviewer may also be viewing the same Itinerary. Update the
+      // current linked snapshot immediately after genuine server approval;
+      // otherwise "Pending" lingers and keeps Push to Portal disabled.
+      // Never apply an approval receipt to a DIFFERENT itinerary snapshot.
+      setApprovalQueue((items) => items.filter((item) => item.id !== server.id));
+      setQueueSnapshot(null);
+      if (record.portalSnapshot?.id === server.id) {
+        const updated = {
+          ...record,
+          portalSnapshot: { ...record.portalSnapshot, status: server.status, version: server.version, approvedAt: server.approvedAt },
+        };
+        setRecord((current) => current.id === updated.id && current.portalSnapshot?.id === server.id
+          ? { ...current, portalSnapshot: updated.portalSnapshot } : current);
+        setRecords((items) => items.map((item) => item.id === updated.id && item.portalSnapshot?.id === server.id
+          ? { ...item, portalSnapshot: updated.portalSnapshot } : item));
+        try {
+          await saveItinerary(updated);
+        } catch (saveError) {
+          toast.error(saveError instanceof Error
+            ? `Approved on server, but local approval status was not saved: ${saveError.message}`
+            : "Approved on server, but local status was not saved. Refresh the snapshot before publishing.");
+        }
+      }
+      toast.success("Authoritative snapshot independently approved.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Snapshot approval failed.");
+    }
   };
   const uploadBanner = async (file?: File) => {
     if (!file) return;
@@ -437,6 +526,27 @@ function ItineraryMasterPage() {
     update("banner", undefined);
     setBannerUrl("");
   };
+  // Selecting the original PDF HERE does not import or replace any itinerary,
+  // Programme code, Overview, Banner, or day-wise details.
+  const attachOriginalPdfForPricing = async (file?: File) => {
+    if (!file) return;
+    if (!record.importIdentity?.startsWith("crm-pdf-review:"))
+      return toast.error("Open an imported CRM Brochure quotation itinerary first.");
+    setPdfEvidenceLoading(true);
+    try {
+      assertOriginalPdfFile(file);
+      const parsed = await parseBrochureCostingPdf(await file.arrayBuffer(), file.name);
+      assertOriginalReviewMatchesItinerary(parsed.data, record);
+      await cacheOriginalReviewPdf(record.importIdentity, file, user?.id);
+      setPdfSourceFile(file);
+      toast.success("Original PDF matched this itinerary and all saved package rates. Ready for server verification; no itinerary content was replaced.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Original PDF could not be verified for this itinerary.");
+    } finally {
+      setPdfEvidenceLoading(false);
+    }
+  };
+
   const handlePdfCosting = async (file?: File) => {
     if (!file) return;
     setPdfLoading(true);
@@ -457,7 +567,13 @@ function ItineraryMasterPage() {
         toast.error("PDF is missing essential Programme or routing details. Nothing was changed.");
         return;
       }
-      const creatingNew = hasSelection || record.status === "Published" || Boolean(record.routingSnapshot);
+      // Re-importing the EXACT same unfinished PDF itinerary is an update,
+      // not another new itinerary that loses Overview, Banner and its code.
+      const sameSavedPdf = hasSelection && record.status !== "Published" &&
+        !record.brochureVersionId && !record.portalSnapshot &&
+        Boolean(record.importIdentity && record.importIdentity === source.importIdentity);
+      const creatingNew = (!sameSavedPdf && hasSelection) ||
+        record.status === "Published" || (Boolean(record.routingSnapshot) && !sameSavedPdf);
       const hasUnsavedWork = !creatingNew && Boolean(
         record.title || record.code || record.route || record.days.length ||
         record.overview || record.banner || record.inclusions.length || record.exclusions.length
@@ -466,28 +582,63 @@ function ItineraryMasterPage() {
       if (creatingNew && !window.confirm("Import this PDF as a NEW itinerary draft? Your existing saved itinerary, Programme and Brochure Costing links remain unchanged.")) return;
       // PDF is untrusted content: never grant a canonical Programme link or Portal pricing approval.
       const base = creatingNew ? newItinerary(undefined, actor) : record;
-      const populated: ItineraryRecord = {
+      let populated: ItineraryRecord = {
         ...base, ...source, id: base.id,
         title: source.title || base.title,
         code: creatingNew ? "" : base.code,
         overview: creatingNew ? "" : base.overview,
         banner: creatingNew ? undefined : base.banner,
-        programmeId: "", programmeCode: "", programmeName: source.title || "",
+        programmeId: sameSavedPdf ? base.programmeId : "",
+        programmeCode: sameSavedPdf ? base.programmeCode : "",
+        programmeName: sameSavedPdf ? base.programmeName : source.title || "",
         costingQuoteId: undefined, costingVersion: undefined,
         brochureId: undefined, brochureVersionId: undefined,
-        routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined,
-        routingSnapshot: undefined, portalSnapshot: undefined, portalPublication: undefined,
+        routingFingerprint: sameSavedPdf ? base.routingFingerprint : undefined,
+        pricingValidity: undefined, pricingCoverage: undefined,
+        routingSnapshot: sameSavedPdf ? base.routingSnapshot : undefined,
+        portalSnapshot: undefined, portalPublication: undefined,
         status: "Draft",
         fieldSources: { ...source.fieldSources,
           ...(!creatingNew && base.overview ? { overview: "Manual" as const } : {}),
         },
       };
+      let linked = false;
+      try {
+        const cloud = await listCloudRoutings();
+        const verified = linkVerifiedPdfProgramme(populated, cloud, quotes, brochures, db.cities);
+        if (verified) {
+          populated = verified.record;
+          linked = true;
+          setProgrammes((items) => items.some((item) => item.id === verified.programme.id)
+            ? items : [...items, verified.programme].sort((a, b) => a.code.localeCompare(b.code)));
+          toast.success(verified.message, { duration: 9000 });
+        }
+      } catch (error) {
+        parsed.warnings.push("CRM Cloud Programme lookup unavailable: " +
+          (error instanceof Error ? error.message : "Unknown error") +
+          ". Import stays a draft, with no artificial Programme link.");
+      }
+      if (sameSavedPdf) {
+        // Keep the existing saved ID and manual content through a second import.
+        await saveItinerary({ ...populated, updatedAt: new Date().toISOString(), updatedBy: actor });
+      }
       setRecord(populated);
-      setHasSelection(false);
+      setHasSelection(sameSavedPdf);
       setUploadedCosting(null);
-      setProgrammeSearch("");
+      setProgrammeSearch(linked ? populated.programmeCode + " · " + populated.programmeName : "");
       setCostingSearch("");
       setPdfImportSummary(parsed);
+      if (source.importIdentity?.startsWith("crm-pdf-review:")) {
+        try {
+          await cacheOriginalReviewPdf(source.importIdentity, file, user?.id);
+        } catch (error) {
+          // Browser storage can be disabled. In-memory submission remains safe.
+          console.warn("Original PDF local recovery cache unavailable", error);
+          toast.warning("Original PDF is ready for this session, but your browser could not retain it through refresh.");
+        }
+      }
+      setPdfSourceFile(file);
+      setPdfPricingReviewed(false);
       setTab("plan");
       requestAnimationFrame(() => editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       toast.success("Brochure PDF auto-filled " + populated.days.length + " day(s) in Itinerary Builder. Review missing details, Overview and Banner.", { duration: 9000 });
@@ -496,6 +647,83 @@ function ItineraryMasterPage() {
     } finally {
       setPdfLoading(false);
     }
+  };
+
+  const savePdfProgrammeFromReview = async () => {
+    if (!record.importIdentity?.startsWith("crm-pdf-review:") || record.programmeId) return;
+    setPdfLoading(true);
+    try {
+      const cloud = await listCloudRoutings(true, true);
+      // Prefer reconnecting the already existing canonical routing. The
+      // current saved itinerary may simply have lost its local link on reload.
+      // Creating a duplicate Programme must be the last resort.
+      const confirmed = linkVerifiedPdfProgramme(record, cloud, quotes, brochures, db.cities)
+        || await createReviewedPdfProgramme(record, cloud);
+      const saved: ItineraryRecord = { ...confirmed.record, updatedBy: actor };
+      await saveItinerary(saved, { replaceRoutingSnapshot: true });
+      setRecord(saved);
+      setHasSelection(true);
+      setRecords((items) => [saved, ...items.filter((item) => item.id !== saved.id)]);
+      setProgrammes((items) => items.some((item) => item.id === confirmed.programme.id)
+        ? items : [...items, confirmed.programme].sort((a, b) => a.code.localeCompare(b.code)));
+      setProgrammeSearch(confirmed.programme.code + " · " + confirmed.programme.name);
+      toast.success(confirmed.message, { duration: 9000 });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not confirm PDF Programme in CRM Cloud.");
+    } finally {
+      setPdfLoading(false);
+    }
+  };
+
+  /** The source PDF is independently retained and price-approved by the server. */
+  const submitPdfBrochurePricing = async () => {
+    if (pdfPricingSubmitting) return;
+    if (!record.importIdentity?.startsWith("crm-pdf-review:")) return;
+    if (!pdfPricingReviewed) return toast.error("Review the PDF rate table and confirm your pricing review first.");
+    if (!record.programmeId || record.cloudSyncStatus !== "Cloud Synced")
+      return toast.error("Save & link the matching CRM Cloud Programme before submitting its pricing.");
+    setPdfPricingSubmitting(true);
+    try {
+      const original = pdfSourceFile || await loadOriginalReviewPdf(record.importIdentity, user?.id);
+      if (!original) throw new Error("Attach the original CRM PDF using the button below; it will NOT re-import or reset this itinerary.");
+      assertOriginalPdfFile(original);
+      const bytes = await original.arrayBuffer();
+      const fresh = await parseBrochureCostingPdf(bytes.slice(0), original.name);
+      assertOriginalReviewMatchesItinerary(fresh.data, record);
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const hash = [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, "0")).join("");
+      const brochure = createPdfBrochureReviewCandidate(record, hash, actor);
+      const server = await persistReviewedPdfBrochureVersion(brochure, original);
+      await saveServerConfirmedPdfBrochureVersion(brochure);
+      const next: ItineraryRecord = {
+        ...record,
+        code: record.code.trim() || record.programmeCode,
+        costingQuoteId: brochure.source_quote_id,
+        sourcePdfSha256: server.sourceSha256,
+        brochureId: brochure.brochure_id,
+        brochureVersionId: brochure.id,
+        costingVersion: brochure.version,
+        pricingValidity: { from: brochure.validity_from, till: brochure.validity_till },
+        pricingCoverage: {
+          readiness: brochurePricingCoverage(brochure).readiness,
+          warnings: [...(brochure.coverage_warnings || [])],
+        },
+        portalSnapshot: undefined, portalPublication: undefined,
+        updatedAt: new Date().toISOString(), updatedBy: actor,
+      };
+      await saveItinerary(next);
+      setRecord(next);
+      setHasSelection(true);
+      setRecords(items => [next, ...items.filter(item => item.id !== next.id)]);
+      // Private server evidence is now retained, so remove local PDF bytes.
+      setPdfSourceFile(null);
+      void removeOriginalReviewPdf(record.importIdentity, user?.id).catch((error) => {
+        console.warn("Could not purge local PDF evidence cache after server confirmation", error);
+      });
+      toast.success("Original PDF and " + brochure.scenarios.length + " exact package rates saved as Brochure Costing — Ready for Review. Independent approval still required.", { duration: 9000 });
+    } catch(error) {
+      toast.error(error instanceof Error ? error.message : "PDF Brochure pricing review was not confirmed by the server.");
+    } finally { setPdfPricingSubmitting(false); }
   };
 
   const uploadCompletedCosting = async (file?: File) => {
@@ -786,6 +1014,7 @@ function ItineraryMasterPage() {
           </div>
           <div className="flex gap-2">
             <input ref={pdfCostingInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void handlePdfCosting(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
+            <input ref={pdfEvidenceInput} type="file" className="hidden" accept=".pdf,application/pdf" onChange={(event) => { void attachOriginalPdfForPricing(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <input ref={workbookInput} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(event) => { void handleWorkbook(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf(true)}><FileText className="mr-2 h-4 w-4" />Preview PDF</Button>
             <Button variant="outline" className="h-9 bg-white text-xs" onClick={() => void exportPdf()}><FileDown className="mr-2 h-4 w-4" />Download PDF</Button>
@@ -886,9 +1115,68 @@ function ItineraryMasterPage() {
                      <p className="mt-1 text-xs text-slate-600">Details are filled below as an unsaved draft. A PDF never imports an approved Brochure price or Portal approval.</p>
                      <p className="mt-1 text-xs text-slate-600">Day descriptions are filled only when the exact city and tour title match an active Destination &amp; Tours Master description. Unavailable descriptions remain blank for review.</p>
                      {pdfImportSummary.warnings.length > 0 && <details className="mt-2 rounded border border-amber-300 bg-amber-50 p-2" open><summary className="cursor-pointer text-xs font-bold text-amber-900">Review Required ({pdfImportSummary.warnings.length})</summary><ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-amber-900">{pdfImportSummary.warnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul></details>}
+                      {!record.programmeId && record.importIdentity?.startsWith("crm-pdf-review:") && (
+                        <div className="mt-3 rounded-md border border-sky-200 bg-sky-50 p-2">
+                          <p className="text-xs text-sky-900">No exact saved CRM Cloud Programme matched. Save this reviewed PDF route to create and link a new canonical Programme. Draft PDF prices remain unapproved.</p>
+                          <Button type="button" className="mt-2" disabled={pdfLoading} onClick={() => void savePdfProgrammeFromReview()}>
+                            <CloudUpload className="mr-2 h-4 w-4" />{pdfLoading ? "Saving Programme…" : "Save & Link PDF Programme"}
+                          </Button>
+                        </div>
+                      )}
+                      {record.programmeId && <p className="mt-2 text-xs font-semibold text-emerald-800">CRM Cloud Programme linked: {record.programmeCode}. {record.brochureVersionId ? "Saved Brochure Costing linked." : "No finalized source-matched Brochure Costing is available; finalize pricing and obtain independent approval."}</p>}
                    </div>
                  )}
                </div>
+                {record.importIdentity?.startsWith("crm-pdf-review:") && (
+                  <section className="md:col-span-6 space-y-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
+                    <h3 className="text-sm font-bold text-slate-900">PDF Brochure Costing — Price Review</h3>
+                    <p className="text-xs text-slate-700">
+                      {pdfPriceRows.length} exact package selling rates extracted from the PDF ·
+                      {new Set(pdfPriceRows.map(row => row.priceBasis.split(" · ")[0])).size} vehicles ·
+                      {new Set(pdfPriceRows.map(row => row.item.split(" · ").slice(0, 2).join(" · "))).size} hotel options.
+                      Source prices are Draft until the protected server confirms the original file and a different reviewer approves the pricing snapshot.
+                    </p>
+                    <details className="rounded border bg-white p-2">
+                      <summary className="cursor-pointer text-xs font-semibold">View PDF selling rates (vehicle, pax, hotel, sharing)</summary>
+                      <div className="mt-2 max-h-80 overflow-auto">
+                        <table className="w-full border-collapse text-left text-[11px]">
+                          <thead className="sticky top-0 bg-slate-100"><tr><th className="p-2">Vehicle / Pax / Validity</th><th className="p-2">Hotel / Occupancy</th><th className="p-2 text-right">Package ₹ / person</th></tr></thead>
+                          <tbody>{pdfPriceRows.map((price, index) => (
+                            <tr key={index} className="border-t">
+                              <td className="p-1.5">{price.priceBasis}</td><td className="p-1.5">{price.item}</td>
+                              <td className="p-1.5 text-right font-semibold">₹{price.sellingPrice.toLocaleString("en-IN")}</td>
+                            </tr>
+                          ))}</tbody>
+                        </table>
+                      </div>
+                    </details>
+                    {!record.programmeId && <Button type="button" disabled={pdfLoading} onClick={() => void savePdfProgrammeFromReview()}>
+                      {pdfLoading ? "Saving…" : "Save & Link PDF Programme"}
+                    </Button>}
+                    {record.programmeId && !record.brochureVersionId && (
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold">Programme: {record.programmeCode} · {record.programmeName}</p>
+                        <label className="flex items-start gap-2 text-xs text-slate-700">
+                          <input type="checkbox" className="mt-0.5" checked={pdfPricingReviewed} onChange={event => setPdfPricingReviewed(event.target.checked)} />
+                          I have checked the original PDF and its imported package prices. This review is not Portal approval.
+                        </label>
+                        <Button type="button" disabled={pdfPricingSubmitting || !pdfPricingReviewed || !pdfPriceRows.length || record.cloudSyncStatus !== "Cloud Synced"}
+                          onClick={() => void submitPdfBrochurePricing()}>
+                          {pdfPricingSubmitting ? "Saving pricing review…" : "Save & Link PDF Brochure Pricing (Ready for Review)"}
+                        </Button>
+                        {pdfSourceFile
+                          ? <p className="text-xs font-medium text-emerald-700">Original PDF attached and locally matched. The protected server will independently verify its checksum.</p>
+                          : <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-2">
+                              <p className="text-xs text-amber-800">Original PDF is not in this browser session. Attach the SAME PDF to save these 276 prices; your linked Programme, Overview, Banner and itinerary will stay unchanged.</p>
+                              <Button type="button" variant="outline" disabled={pdfEvidenceLoading || pdfPricingSubmitting} onClick={() => pdfEvidenceInput.current?.click()}>
+                                {pdfEvidenceLoading ? "Verifying original PDF…" : "Attach Original PDF — Keep Existing Itinerary"}
+                              </Button>
+                            </div>}
+                      </div>
+                    )}
+                    {record.brochureVersionId && <p className="text-xs font-semibold text-emerald-800">Brochure Costing linked: {record.brochureVersionId} · Independent approval required before Portal publication.</p>}
+                  </section>
+                )}
                <div className="md:col-span-6 text-xs font-semibold text-slate-600">Review the PDF-filled itinerary below. Before Portal publishing, verify the canonical Programme and a separately finalized Brochure Costing version.</div>
               <Field className="md:col-span-3" label="Linked Programme"><Input className={inputClass} value={programmeSearch || (selectedProgramme ? `${selectedProgramme.code} · ${selectedProgramme.name}` : "")} onChange={(event) => setProgrammeSearch(event.target.value)} placeholder="Search saved routing name, code, city or route" /><select aria-label="Select canonical Programme" className="mt-1 h-8 w-full rounded-md border border-input bg-white px-2 text-xs" value={record.programmeId || ""} onChange={(event) => { const programme = programmes.find((item) => item.id === event.target.value); if (programme) selectProgramme(programme); }}><option value="">{programmeOptions.length ? "Select a saved routing…" : "No saved routings yet"}</option>{programmeOptions.map((programme) => { const entry = programmeRegistry.find((item) => item.programme.id === programme.id); const version = entry?.brochureVersion; return <option key={programme.id} value={programme.id}>{programme.code} · {programme.name} · {programme.duration_label} · {version ? `Costing V${version.version} · ${version.status}` : entry?.status || "No saved costing"}</option>; })}</select><span className="mt-1 block text-[10px] text-slate-500">Only routings explicitly saved to Itinerary Master are selectable. Pricing is optional for an editable itinerary draft.</span>{record.programmeId && !record.brochureVersionId && <span className="mt-1 block rounded bg-amber-50 px-2 py-1 text-[10px] text-amber-900">Programme linked · No matching saved Brochure Costing version. This itinerary draft remains editable and saveable.</span>}</Field>
               <Field className="md:col-span-3" label={`Duration · Nights ${record.fieldSources?.nights === "Programme" ? "Programme" : "Manual"} / Days ${record.fieldSources?.daysCount === "Programme" ? "Programme" : "Manual"}`}><div className="grid grid-cols-2 gap-2"><Input type="number" min="0" className={inputClass} aria-label="Duration nights" value={record.nights ?? ""} onChange={(event) => update("nights", event.target.value === "" ? null : Number(event.target.value))} placeholder="Nights" /><Input type="number" min="1" className={inputClass} aria-label="Duration days" value={record.daysCount ?? ""} onChange={(event) => update("daysCount", event.target.value === "" ? null : Number(event.target.value))} placeholder="Days" /></div><span className="mt-1 block text-[10px] text-slate-500">{record.programmeId ? "Auto-filled; editable when Programme data needs correction" : "Can be entered manually when not in Programme Master"}</span></Field>
@@ -978,10 +1266,10 @@ function ItineraryMasterPage() {
             </div>
             <section className="mt-3 rounded-lg border bg-white p-3">
               <h3 className="flex items-center gap-2 text-xs font-bold"><FileSpreadsheet className="h-4 w-4" />Linked Brochure Pricing</h3>
-              {record.costingQuoteId && selectedQuote && linkedPricingVersion ? <>
+              {record.costingQuoteId && linkedPricingVersion ? <>
                 <dl className="mt-2 space-y-1 text-[10px]">
                   <InfoLine label="Programme / route" value={`${selectedProgramme?.code || record.programmeCode} · ${record.routingFingerprint || "Routing identity unavailable"}`} />
-                  <InfoLine label="Costing snapshot" value={`${selectedQuote.display_number || selectedQuote.quote_number} · Costing V${selectedQuote.version}`} />
+                  <InfoLine label="Costing snapshot" value={selectedQuote ? `${selectedQuote.display_number || selectedQuote.quote_number} · Costing V${selectedQuote.version}` : `Verified PDF · ${(record.sourcePdfSha256 || "").slice(0, 12)}…`} />
                   <InfoLine label="Brochure version" value={`V${linkedPricingVersion.version} · ${linkedPricingVersion.status}`} />
                   <InfoLine label="Published version" value={publishedPricingVersion ? `V${publishedPricingVersion.version}` : "No published version"} />
                   <InfoLine label="Pax range" value={`${linkedPricingVersion.pax_min}–${linkedPricingVersion.pax_max}`} />
@@ -993,7 +1281,7 @@ function ItineraryMasterPage() {
                   <InfoLine label="Occupancies" value={Array.from(new Set(linkedPricingVersion.scenarios.map((scenario) => scenario.occupancy))).join(", ") || "None"} />
                   <InfoLine label="Validity" value={`${linkedPricingVersion.validity_from || "—"} → ${linkedPricingVersion.validity_till || "—"}`} />
                 </dl>
-                <details className="mt-2 rounded border bg-slate-50 p-2 text-[10px]"><summary className="cursor-pointer font-semibold">Read saved commercial snapshot (no recalculation)</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap">{JSON.stringify({ sourceQuoteId: selectedQuote.id, costingVersion: selectedQuote.version, rateSheetRows: selectedQuote.rate_sheet_rows || [], totals: selectedQuote.totals, inclusions: selectedQuote.inclusions, savedScenarios: selectedQuote.scenarios || [], hotelAndServiceSelections: { hotelOptions: selectedQuote.draft_snapshot?.hotel_options, transport: selectedQuote.draft_snapshot?.transport, meals: selectedQuote.draft_snapshot?.meal_selections, landServices: { guides: selectedQuote.draft_snapshot?.guides, entrances: selectedQuote.draft_snapshot?.entrances, activities: selectedQuote.draft_snapshot?.activities, miscellaneous: selectedQuote.draft_snapshot?.misc } } }, null, 2)}</pre></details>
+                {selectedQuote && <details className="mt-2 rounded border bg-slate-50 p-2 text-[10px]"><summary className="cursor-pointer font-semibold">Read saved commercial snapshot (no recalculation)</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap">{JSON.stringify({ sourceQuoteId: selectedQuote.id, costingVersion: selectedQuote.version, rateSheetRows: selectedQuote.rate_sheet_rows || [], totals: selectedQuote.totals, inclusions: selectedQuote.inclusions, savedScenarios: selectedQuote.scenarios || [], hotelAndServiceSelections: { hotelOptions: selectedQuote.draft_snapshot?.hotel_options, transport: selectedQuote.draft_snapshot?.transport, meals: selectedQuote.draft_snapshot?.meal_selections, landServices: { guides: selectedQuote.draft_snapshot?.guides, entrances: selectedQuote.draft_snapshot?.entrances, activities: selectedQuote.draft_snapshot?.activities, miscellaneous: selectedQuote.draft_snapshot?.misc } } }, null, 2)}</pre></details>}
                 <div className="mt-3 border-t pt-2">
                   <p className="text-[10px] font-semibold">Exact published-price preview</p>
                   <div className="mt-2 grid grid-cols-2 gap-1.5">

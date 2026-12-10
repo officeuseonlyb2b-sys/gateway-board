@@ -32,6 +32,23 @@ export function isPortalBrochureCostingLink(
   quote: SavedQuote | undefined,
   version: BrochureVersion | undefined,
 ): boolean {
+  // A privately retained original PDF may seed a Ready-for-Review Brochure.
+  // Its verified hash/Programme identity permits *submission* for a different
+  // approver; it does not grant approval or publication.
+  if (version?.source_kind === "Reviewed PDF") {
+    const sha = record.sourcePdfSha256 || "";
+    return Boolean(record.importIdentity?.startsWith("crm-pdf-review:") &&
+      /^[a-f0-9]{64}$/.test(sha) &&
+      version.source_quote_id === "pdf:sha256:" + sha &&
+      version.source_quote_hash === sha &&
+      record.costingQuoteId === version.source_quote_id &&
+      version.status === "Ready for Review" &&
+      version.validation_errors.length === 0 &&
+      record.programmeId && record.routingFingerprint &&
+      version.programme_id === record.programmeId &&
+      version.route_fingerprint === record.routingFingerprint &&
+      record.brochureVersionId === version.id);
+  }
   return Boolean(
     quote && version &&
     isCompletedItineraryCosting(quote) &&

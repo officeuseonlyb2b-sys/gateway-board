@@ -69,6 +69,8 @@ export interface ItineraryRecord {
   /** Reversible master removal marker; historical Programme identity stays reserved. */
   cloudDeletedAt?: string | null;
   importIdentity?: string;
+  /** Hash confirmed by the protected PDF Brochure persistence endpoint. */
+  sourcePdfSha256?: string;
   importedAt?: string;
   importWarnings?: string[];
   sourcePricing?: unknown[];
