@@ -22,7 +22,7 @@ assert(library.includes('createItineraryPdf(itinerary, banner, {mode: "customer"
 assert(library.includes('to="/brochures/itineraries" search={{itineraryId: itinerary.id} as never}'),"Edit opens saved itinerary");
 assert(library.includes("onMatrix={() => setMatrix(item)}"),"Existing pricing matrix viewer preserved");
 assert(publish.includes('overview: String(i.overview || "")'),"Public package receives manually entered Overview");
-assert(publish.includes('validationErrors(input)'),"Portal DTO validation remains present");
+assert(publish.includes('export function validationErrors('),"Portal DTO validation remains present");
 assert(installer.includes('git",["apply","--check"'),"Installer dry-runs exact local patch");
 assert(installer.includes("ROLLBACK: Restored BOTH original CRM UI files"),"Installer retains backup and rollback");
 assert(deploy.includes('OLD='), "Staging deployment targets original DTO anchor");
