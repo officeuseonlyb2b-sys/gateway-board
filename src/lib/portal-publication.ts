@@ -80,8 +80,36 @@ export async function publishItineraryToPortal(record: ItineraryRecord, brochure
   if (!record.banner) throw new Error("A package banner is required before publication.");
   const file = await getItineraryBanner(record.banner.assetKey);
   if (!file) throw new Error("The local banner cannot be found. Re-upload it before publication.");
-  const { data, error } = await supabase.functions.invoke("publish-portal-package", { body: { itinerary: toPortalPackagePayload(record), approved_snapshot_id: approvedSnapshotId, banner: { base64: await asBase64(file), contentType: record.banner.type, name: record.banner.name } } });
+  const submittedPayload = toPortalPackagePayload(record);
+  const submittedOverview = submittedPayload.overview.trim();
+  if (!submittedOverview) throw new Error("Overview is required before updating the live Portal package.");
+  const { data, error } = await supabase.functions.invoke("publish-portal-package", { body: { itinerary: submittedPayload, approved_snapshot_id: approvedSnapshotId, banner: { base64: await asBase64(file), contentType: record.banner.type, name: record.banner.name } } });
   if (error) throw await edgeError("publish-portal-package", error);
   if (!data?.packageId || data.status !== "published") throw new Error("Portal did not confirm the publication readback.");
+  // The publisher can return an OK receipt while the public JSONB content is
+  // still stale or incomplete. Re-read the exact four publicly permitted
+  // columns so the CRM does not show a false green success notification.
+  const { data: published, error: readError } = await supabase.from("portal_packages")
+    .select("id,slug,current_revision,public_payload")
+    .eq("id", data.packageId)
+    .eq("publication_state", "published")
+    .maybeSingle();
+  if (readError || !published) {
+    throw new Error("Portal returned a publication receipt but content readback could not be confirmed. Do not create a new package; verify the existing package before retrying.");
+  }
+  const publicPayload = published.public_payload as {
+    overview?: unknown;
+    code?: unknown;
+    media?: { banner?: { path?: unknown; bucket?: unknown } };
+  } | null;
+  const actualOverview = typeof publicPayload?.overview === "string" ? publicPayload.overview.trim() : "";
+  const actualBanner = publicPayload?.media?.banner;
+  if (actualOverview !== submittedOverview ||
+      !actualBanner || typeof actualBanner.path !== "string" || !actualBanner.path ||
+      actualBanner.bucket !== "portal-package-banners-public" ||
+      String(publicPayload?.code || "").trim().toLowerCase() !== record.code.trim().toLowerCase() ||
+      published.current_revision < data.version) {
+    throw new Error("Portal revision was saved but its public Overview or banner metadata does not match the CRM editor. Update is NOT verified; keep the same itinerary ID and investigate the publisher.");
+  }
   return data as PortalPublicationReceipt;
 }
