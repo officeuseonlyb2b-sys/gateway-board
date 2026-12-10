@@ -365,6 +365,11 @@ function BrochureRow({
       <td className="p-3">
         <Badge variant={item.status === "Published" ? "default" : "secondary"}>{item.status}</Badge>
         <div className="mt-1 text-xs text-muted-foreground">V{item.version}</div>
+        {itinerary?.portalPublication?.status === "published" && (
+          <div className="mt-1 text-[10px] font-semibold text-emerald-700">
+            Portal Published · Revision {itinerary.portalPublication.revision}
+          </div>
+        )}
       </td>
       <td className="p-3 text-xs">
         <div>{fmtDateShort(item.updated_at)}</div>
