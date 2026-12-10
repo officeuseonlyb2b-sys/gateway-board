@@ -418,6 +418,15 @@ function ItineraryMasterPage() {
       return false;
     }
     const previousRecord = records.find((existing) => existing.id === item.id);
+    // Publication is a version of the same stable itinerary identity, not a
+    // new itinerary. Content is editable, but changing a live code/Programme
+    // would break its permanent Portal URL and could create a duplicate.
+    if (previousRecord?.portalPublication?.status === "published" &&
+        (previousRecord.programmeId !== item.programmeId ||
+         previousRecord.code.trim().toLowerCase() !== item.code.trim().toLowerCase())) {
+      toast.error("Keep the live package code and Programme unchanged. Edit Overview, banner, days and notes on this existing itinerary.");
+      return false;
+    }
     const saved: ItineraryRecord = {
       ...item,
       contentVersion: previousRecord ? Math.max(1, previousRecord.contentVersion || 1) + 1 : Math.max(1, item.contentVersion || 1),
@@ -440,6 +449,17 @@ function ItineraryMasterPage() {
     }
   };
   const pushToPortal = async () => {
+    const existingLive = records.find((item) =>
+      item.id !== record.id &&
+      item.portalPublication?.status === "published" &&
+      item.programmeId === record.programmeId &&
+      item.code.trim().toLowerCase() === record.code.trim().toLowerCase(),
+    );
+    if (existingLive) {
+      toast.error("This package is already live. Open Edit Live Package and update the SAME saved itinerary. A duplicate will not be published.");
+      focusRecord(existingLive, "content");
+      return;
+    }
     if (!portalBrochureEligible) { toast.error("Only itineraries linked to a finalized Brochure Costing can be published to the Portal. B2B/B2C costings are internal only."); return; }
     if (validation.length) { toast.error("Resolve the publication validation issues first."); return; }
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) { toast.error("Link an exact saved Brochure pricing version before publishing."); return; }
@@ -782,10 +802,9 @@ function ItineraryMasterPage() {
       return;
     }
     const target = importAction === "update" ? importTarget || undefined : undefined;
-    if (target?.status === "Published") {
-      toast.error("Published itineraries are protected. Create a separate editable draft with a new package code.");
-      return;
-    }
+    if (target?.status === "Published" && !window.confirm(
+      "Edit this existing LIVE itinerary? The saved package ID and URL remain unchanged. Pricing approval remains separate; Portal changes occur only after an approved Update Live Package."
+    )) return;
     const requestedCode = target ? target.code : (copyCode.trim() || sourceCode);
     if (importAction === "copy") {
       if (!copyCode.trim()) { toast.error("Enter a new unique package code for the separate copy."); return; }
@@ -1308,8 +1327,8 @@ function ItineraryMasterPage() {
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
             <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
-              <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
+              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : record.portalPublication?.status === "published" ? "Update Live Package" : "Push to Portal"}</Button></div>
+              <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Updating a live package keeps its existing Portal URL and saved itinerary ID. A separately approved server pricing snapshot is always required." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
               {validation.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900"><strong>Publish validation</strong><ul className="mt-1 list-disc pl-4">{validation.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               <button type="button" onClick={() => setPortalPreview((value) => !value)} className="w-full text-[10px] text-primary underline">{portalPreview ? "Hide" : "Preview"} publishable package payload</button>
               {portalPreview && <pre className="max-h-64 overflow-auto rounded bg-slate-950 p-2 text-[9px] text-slate-100">{JSON.stringify(buildPayload(record), null, 2)}</pre>}
@@ -1323,7 +1342,7 @@ function ItineraryMasterPage() {
         <div className="mt-4 grid gap-3 sm:grid-cols-2"><div className="rounded-lg border p-3 text-xs"><strong>Package information</strong><dl className="mt-2 space-y-1"><InfoLine label="Title" value={importPreview.data.title || "Not mapped"} /><InfoLine label="Code" value={importPreview.data.code || "Not mapped"} /><InfoLine label="Duration" value={`${importPreview.data.nights ?? "—"} Nights / ${importPreview.data.daysCount ?? "—"} Days`} /><InfoLine label="Day rows" value={String(importPreview.data.days?.length || 0)} /></dl></div><div className="rounded-lg border p-3 text-xs"><strong>Mapped content</strong><p className="mt-2">Highlights {importPreview.data.highlights?.length || 0} · Included {importPreview.data.inclusions?.length || 0} · Excluded {importPreview.data.exclusions?.length || 0} · Facts {importPreview.data.facts?.length || 0} · Notes {importPreview.data.notes?.length || 0}</p><p className="mt-2">Pricing {importPreview.sourcePricing.length} rows · Hotel supplements {importPreview.sourceHotelSupplements.length} rows (source-only)</p></div></div>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">{importPreview.sheets.map((sheet) => <div key={sheet.source} className="flex items-center justify-between rounded border px-3 py-2 text-xs"><span><strong>{sheet.source}</strong><span className="ml-2 text-slate-500">{sheet.mapping}</span></span><Badge variant={sheet.status === "mapped" ? "secondary" : "destructive"}>{sheet.status}</Badge></div>)}</div>
         {Boolean(importPreview.data.days?.length) && <div className="mt-3 rounded-lg border p-3"><h3 className="text-xs font-bold">Day-plan preview</h3><div className="mt-2 max-h-40 space-y-2 overflow-auto">{importPreview.data.days?.slice(0, 5).map((day) => <div key={day.day} className="border-l-2 border-primary/40 pl-2 text-xs"><strong>Day {day.day}: {day.title || "Untitled day"}</strong><p className="line-clamp-3 whitespace-pre-wrap text-slate-600">{day.description || "No description mapped"}</p></div>)}</div></div>}
-        {importTarget && !importAction && <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"><strong>Matching itinerary found: {importTarget.title || importTarget.code}</strong><p className="mt-1">{importTarget.status === "Published" ? "Published records are protected; create a new editable copy." : "The existing banner, Programme link, costing link, and non-empty manual content stay intact unless you select a field to replace."}</p><div className="mt-3 flex flex-wrap gap-2">{importTarget.status !== "Published" && <Button type="button" onClick={() => setImportAction("update")}>Update Existing Itinerary Draft</Button>}<Button type="button" variant="outline" onClick={() => setImportAction("copy")}>Create a Separate Copy</Button><Button type="button" variant="ghost" onClick={() => { setImportPreview(null); setImportTarget(null); }}>Cancel</Button></div></div>}
+        {importTarget && !importAction && <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"><strong>Matching itinerary found: {importTarget.title || importTarget.code}</strong><p className="mt-1">{importTarget.status === "Published" ? "Edit the same live package safely: original identity, banner and approved pricing link are kept until you explicitly replace content and republish." : "The existing banner, Programme link, costing link, and non-empty manual content stay intact unless you select a field to replace."}</p><div className="mt-3 flex flex-wrap gap-2"><Button type="button" onClick={() => setImportAction("update")}>{importTarget.status === "Published" ? "Edit Live Package" : "Update Existing Itinerary Draft"}</Button><Button type="button" variant="outline" onClick={() => setImportAction("copy")}>Create a Separate Copy</Button><Button type="button" variant="ghost" onClick={() => { setImportPreview(null); setImportTarget(null); }}>Cancel</Button></div></div>}
         {importAction === "copy" && <div className="mt-3 rounded-lg border p-3 text-xs"><label className={labelClass}>New unique package code *</label><Input className={inputClass} value={copyCode} onChange={(event) => setCopyCode(event.target.value)} placeholder="Enter a unique package code" /><p className="mt-1 text-slate-500">The original itinerary and its canonical Programme identity will not be changed.</p></div>}
         {importAction === "update" && importTarget && <div className="mt-3 rounded-lg border p-3 text-xs"><strong>Field-level merge</strong><p className="mt-1 text-slate-500">Empty fields will be populated. Select only the content you explicitly want to replace; pricing and hotel supplements remain source-only references.</p><div className="mt-2 grid gap-2 sm:grid-cols-2">{importContentFields.map((field) => <label key={field} className="flex items-center gap-2 rounded border px-2 py-1.5"><input type="checkbox" checked={replaceImportFields.includes(field)} onChange={(event) => setReplaceImportFields((current) => event.target.checked ? [...current, field] : current.filter((item) => item !== field))} />Replace {importContentLabels[field]}</label>)}</div></div>}
         {importPreview.warnings.length > 0 && <div className="mt-3 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"><strong>Review warnings</strong><ul className="mt-1 list-disc pl-5">{importPreview.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>}
