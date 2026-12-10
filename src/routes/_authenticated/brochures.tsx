@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Archive, BookOpenCheck, CopyPlus, FileDown, Search, Send, TableProperties } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,8 @@ import {
   type BrochureVersion,
 } from "@/lib/brochures-store";
 import { useDrafts } from "@/lib/drafts-store";
+import { getItineraryBanner, listItineraries, type ItineraryRecord } from "@/lib/itineraries-store";
+import { createItineraryPdf } from "@/lib/itinerary-pdf";
 
 export const Route = createFileRoute("/_authenticated/brochures")({
   head: () => ({ meta: [{ title: "Programme-wise Brochures — MP Tourism Hub" }] }),
@@ -52,6 +54,39 @@ function BrochuresPage() {
   const [sourceId, setSourceId] = useState("");
   const [duration, setDuration] = useState("all");
   const [matrix, setMatrix] = useState<BrochureVersion | null>(null);
+  const [savedItineraries, setSavedItineraries] = useState<ItineraryRecord[]>([]);
+  useEffect(() => {
+    let active = true;
+    void listItineraries().then((items) => {
+      if (active) setSavedItineraries(items);
+    }).catch((error) => toast.error(error instanceof Error ? error.message : "Could not load saved itinerary content."));
+    return () => { active = false; };
+  }, []);
+  // An itinerary is only linked to an exact version and canonical Programme.
+  // Never open a different brochure with a similar name/code.
+  const linkedItinerary = (item: BrochureVersion) => savedItineraries.find(
+    (record) => record.brochureVersionId === item.id && record.programmeId === item.programme_id,
+  );
+  const previewBrochure = async (item: BrochureVersion) => {
+    const itinerary = linkedItinerary(item);
+    if (!itinerary) {
+      toast.error("No saved itinerary is linked to this exact brochure version in this browser.");
+      return;
+    }
+    const pdfTab = window.open("about:blank", "_blank");
+    if (!pdfTab) return toast.error("Allow browser pop-ups to preview this brochure PDF.");
+    pdfTab.opener = null;
+    try {
+      const banner = itinerary.banner?.assetKey ? await getItineraryBanner(itinerary.banner.assetKey) : undefined;
+      const pdf = await createItineraryPdf(itinerary, banner, {mode: "customer", brochure: item});
+      const url = URL.createObjectURL(pdf);
+      pdfTab.location.replace(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    } catch (error) {
+      pdfTab.close();
+      toast.error(error instanceof Error ? error.message : "Brochure PDF preview failed.");
+    }
+  };
   const savedCostings = useMemo(() => quotes.filter((quote) => Boolean(quote.brochure_source) || quote.draft_snapshot?.query_type === "Brochure").map((quote) => ({ quote, eligibility: savedBrochureCostingEligibility(quote) })), [quotes]);
   const eligible = useMemo(() => savedCostings.filter((item) => item.eligibility.eligible).map((item) => item.quote), [savedCostings]);
   const finalized = useMemo(() => brochures.filter((item) => item.status !== "Draft"), [brochures]);
@@ -247,6 +282,8 @@ function BrochuresPage() {
                   item={item}
                   canPublish={publishable}
                   onMatrix={() => setMatrix(item)}
+                  onPreview={() => void previewBrochure(item)}
+                  itinerary={linkedItinerary(item)}
                   onTransition={transition}
                   actor={actor}
                 />
@@ -269,12 +306,16 @@ function BrochureRow({
   item,
   canPublish,
   onMatrix,
+  onPreview,
+  itinerary,
   onTransition,
   actor,
 }: {
   item: BrochureVersion;
   canPublish: boolean;
   onMatrix: () => void;
+  onPreview: () => void;
+  itinerary?: ItineraryRecord;
   onTransition: (item: BrochureVersion, status: BrochureStatus) => void;
   actor: string;
 }) {
@@ -282,7 +323,13 @@ function BrochureRow({
   return (
     <tr className="border-b last:border-0 hover:bg-muted/20">
       <td className="p-3">
-        <div className="font-semibold">{item.programme_name}</div>
+        {itinerary ? (
+          <button type="button" onClick={onPreview} className="font-semibold text-left text-primary underline-offset-2 hover:underline" title="Preview this brochure PDF">
+            {item.programme_name}
+          </button>
+        ) : (
+          <div className="font-semibold">{item.programme_name}</div>
+        )}
         <div className="text-xs text-muted-foreground">
           {item.programme_code || "No code"} · {item.name}
         </div>
@@ -325,6 +372,16 @@ function BrochureRow({
       </td>
       <td className="p-3">
         <div className="flex justify-end gap-1">
+          {itinerary ? (
+            <>
+              <Button size="sm" variant="outline" onClick={onPreview} title="Preview guest-facing PDF with exact saved selling prices">View PDF</Button>
+              <Link to="/brochures/itineraries" search={{itineraryId: itinerary.id} as never}>
+                <Button size="sm" variant="outline" title="Edit Overview, banner, day plan, inclusions, exclusions and notes without changing approved pricing">Edit Content</Button>
+              </Link>
+            </>
+          ) : (
+            <span className="self-center text-[10px] text-muted-foreground" title="A saved itinerary with the exact Brochure version is required">Pricing only</span>
+          )}
           <Button size="icon" variant="ghost" title="View pricing matrix" onClick={onMatrix}>
             <TableProperties className="h-4 w-4" />
           </Button>
