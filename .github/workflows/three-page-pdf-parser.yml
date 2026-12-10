@@ -12,6 +12,12 @@ on:
       - "scripts/install-sales-itinerary-builder-access.cjs"
       - "scripts/install-portal-approval-status-sync.cjs"
       - "scripts/test-portal-approval-status-sync.mjs"
+      - "scripts/test-brochure-workflow-improvements.mjs"
+      - "scripts/install-brochure-workflow-improvements.cjs"
+      - "scripts/deploy-portal-overview-staging.py"
+      - "scripts/test-portal-publication-contract.ts"
+      - "supabase/functions/_shared/portal-publication.ts"
+      - "src/routes/_authenticated/brochures.tsx"
       - "scripts/test-sales-itinerary-builder-access.mjs"
       - "src/lib/crm/access.ts"
       - "scripts/install-pdf-original-evidence-recovery.cjs"
@@ -64,6 +70,12 @@ jobs:
       - run: node --experimental-strip-types scripts/test-pdf-original-evidence.mjs
       - run: node scripts/test-sales-itinerary-builder-access.mjs
       - run: node scripts/test-portal-approval-status-sync.mjs
+      - run: node scripts/test-brochure-workflow-improvements.mjs
+      - run: node --experimental-strip-types scripts/test-portal-publication-contract.ts
+      - run: node --check scripts/install-brochure-workflow-improvements.cjs
+      - run: python3 -m py_compile scripts/deploy-portal-overview-staging.py
+      - run: git fetch --no-tags origin fix/real-3page-pdf-autofill-20261209:refs/remotes/origin/fix/real-3page-pdf-autofill-20261209
+      - run: CRM_BROCHURE_WORKFLOW_PREFLIGHT_ONLY=1 node scripts/install-brochure-workflow-improvements.cjs
       - run: node --check scripts/install-portal-approval-status-sync.cjs
       - run: node --check scripts/install-sales-itinerary-builder-access.cjs
       - run: node --check scripts/install-pdf-brochure-pricing.cjs
