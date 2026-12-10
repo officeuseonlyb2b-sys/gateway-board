@@ -67,6 +67,16 @@ function BrochuresPage() {
   const linkedItinerary = (item: BrochureVersion) => savedItineraries.find(
     (record) => record.brochureVersionId === item.id && record.programmeId === item.programme_id,
   );
+  // Only an explicitly published local itinerary may be used to edit a live
+  // package. A pricing version is not itself a new public package identity.
+  const linkedLiveItinerary = (item: BrochureVersion): ItineraryRecord | undefined => {
+    const matches = savedItineraries.filter((record) =>
+      record.portalPublication?.status === "published" &&
+      record.programmeId === item.programme_id &&
+      record.code.trim().toLowerCase() === (item.programme_code || "").trim().toLowerCase(),
+    );
+    return matches.length === 1 ? matches[0] : undefined;
+  };
   const previewBrochure = async (item: BrochureVersion) => {
     const itinerary = linkedItinerary(item);
     if (!itinerary) {
@@ -284,6 +294,7 @@ function BrochuresPage() {
                   onMatrix={() => setMatrix(item)}
                   onPreview={() => void previewBrochure(item)}
                   itinerary={linkedItinerary(item)}
+                  liveItinerary={linkedLiveItinerary(item)}
                   onTransition={transition}
                   actor={actor}
                 />
@@ -308,6 +319,7 @@ function BrochureRow({
   onMatrix,
   onPreview,
   itinerary,
+  liveItinerary,
   onTransition,
   actor,
 }: {
@@ -316,6 +328,7 @@ function BrochureRow({
   onMatrix: () => void;
   onPreview: () => void;
   itinerary?: ItineraryRecord;
+  liveItinerary?: ItineraryRecord;
   onTransition: (item: BrochureVersion, status: BrochureStatus) => void;
   actor: string;
 }) {
@@ -381,11 +394,16 @@ function BrochureRow({
             <>
               <Button size="sm" variant="outline" onClick={onPreview} title="Preview guest-facing PDF with exact saved selling prices">View PDF</Button>
               <Link to="/brochures/itineraries" search={{itineraryId: itinerary.id} as never}>
-                <Button size="sm" variant="outline" title="Edit Overview, banner, day plan, inclusions, exclusions and notes without changing approved pricing">Edit Content</Button>
+                <Button size="sm" variant="outline" title="Edit Overview, banner, day plan, inclusions, exclusions and notes without changing approved pricing">{itinerary.portalPublication?.status === "published" ? "Edit Live Package" : "Edit Content"}</Button>
               </Link>
             </>
           ) : (
             <span className="self-center text-[10px] text-muted-foreground" title="A saved itinerary with the exact Brochure version is required">Pricing only</span>
+          )}
+          {liveItinerary && liveItinerary.id !== itinerary?.id && (
+            <Link to="/brochures/itineraries" search={{itineraryId: liveItinerary.id} as never}>
+              <Button size="sm" variant="outline" title="Update the existing live Portal package using its saved itinerary ID, without creating a duplicate">Edit Live Package</Button>
+            </Link>
           )}
           <Button size="icon" variant="ghost" title="View pricing matrix" onClick={onMatrix}>
             <TableProperties className="h-4 w-4" />
