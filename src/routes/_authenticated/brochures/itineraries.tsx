@@ -70,11 +70,12 @@ import { approvePortalBrochureSnapshot, getPortalBrochureSnapshot, listPortalBro
 
 export const Route = createFileRoute("/_authenticated/brochures/itineraries")({
   head: () => ({ meta: [{ title: "Itinerary Builder — MP Tourism Hub" }] }),
-  validateSearch: (search: Record<string, unknown>): { programmeId?: string; quoteId?: string; brochureVersionId?: string; itineraryId?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { programmeId?: string; quoteId?: string; brochureVersionId?: string; itineraryId?: string; view?: "plan" | "content" } => ({
     programmeId: typeof search.programmeId === "string" ? search.programmeId : undefined,
     quoteId: typeof search.quoteId === "string" ? search.quoteId : undefined,
     brochureVersionId: typeof search.brochureVersionId === "string" ? search.brochureVersionId : undefined,
     itineraryId: typeof search.itineraryId === "string" ? search.itineraryId : undefined,
+    view: search.view === "plan" || search.view === "content" ? search.view : undefined,
   }),
   component: ItineraryMasterPage,
 });
@@ -400,6 +401,8 @@ function ItineraryMasterPage() {
       return false;
     }
     const previousRecord = records.find((existing) => existing.id === item.id);
+    if (previousRecord?.status === "Published" &&
+      !window.confirm("Save changes to this published brochure as a draft? The live Portal package will remain unchanged until you explicitly choose Update Live Package. Its existing Programme, package ID and URL will be preserved.")) return false;
     const saved: ItineraryRecord = {
       ...item,
       contentVersion: previousRecord ? Math.max(1, previousRecord.contentVersion || 1) + 1 : Math.max(1, item.contentVersion || 1),
@@ -414,7 +417,7 @@ function ItineraryMasterPage() {
       setRecord(saved);
       setHasSelection(true);
       setRecords((current) => [saved, ...current.filter((entry) => entry.id !== saved.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-      toast.success("Itinerary draft saved.");
+      toast.success(previousRecord?.portalPublication ? "Package changes saved as a draft. Use Update Live Package when ready." : "Itinerary draft saved.");
       return true;
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save itinerary draft.");
@@ -427,13 +430,16 @@ function ItineraryMasterPage() {
     if (!linkedPricingVersion || !["Published", "Ready for Review"].includes(linkedPricingVersion.status)) { toast.error("Link an exact saved Brochure pricing version before publishing."); return; }
     if (linkedPricingVersion.validation_errors.length) { toast.error("Resolve invalid Brochure pricing entries before publishing. Missing hotel/category prices may remain unavailable."); return; }
     if (record.portalSnapshot?.status !== "Approved") { toast.error(record.portalSnapshot ? `Portal approval is ${record.portalSnapshot.status}. A separately approved snapshot is required.` : "Submit this saved Brochure pricing snapshot for independent approval first."); return; }
+    if (record.portalPublication &&
+      !window.confirm(`Update the EXISTING live package "${record.title}" at ${record.portalPublication.url}? This will reuse the same itinerary and package identity, with a new revision—no duplicate Portal package will be created.`)) return;
     setPublishingPortal(true);
     try {
       const receipt = await publishItineraryToPortal(record, linkedPricingVersion, record.portalSnapshot.id);
       const published = { ...record, status: "Published" as const, portalPublication: { packageId: receipt.packageId, revision: receipt.version, url: receipt.url, status: receipt.status, publishedAt: new Date().toISOString() }, updatedAt: new Date().toISOString(), updatedBy: actor };
       await saveItinerary(published);
-      setRecord(published); setRecords((current) => current.map((item) => item.id === published.id ? published : item));
-      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}`);
+      setRecords((current) => [published, ...current.filter((item) => item.id !== published.id)].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
+      startNew();
+      toast.success(`Published to Portal (v${receipt.version}): ${receipt.url}. A new blank Itinerary Builder is ready.`);
     } catch (error) { toast.error(error instanceof Error ? error.message : "Portal publication failed; nothing was reported as published."); }
     finally { setPublishingPortal(false); }
   };
@@ -982,6 +988,8 @@ function ItineraryMasterPage() {
       if (saved) {
         setRecord(saved);
         setHasSelection(true);
+        setTab(searchParams.view || "content");
+        setPortalPreview(false);
       }
       return;
     }
@@ -1347,7 +1355,7 @@ function ItineraryMasterPage() {
               {record.portalPublication && <p className="mt-2 text-[10px] text-emerald-700">Portal package {record.portalPublication.packageId} · revision {record.portalPublication.revision} · {record.portalPublication.url}</p>}
             </section>
             <div className="mt-3 space-y-2">
-              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : "Push to Portal"}</Button></div>
+              <div className="grid grid-cols-2 gap-2"><Button variant="outline" className="h-9 text-xs" onClick={() => void saveDraft()}>Save Draft</Button><Button className="h-9 text-xs" disabled={publishingPortal || !portalBrochureEligible || record.portalSnapshot?.status !== "Approved"} title={record.portalSnapshot?.status === "Approved" ? undefined : "A separate Super Admin must approve the server snapshot first."} onClick={() => void pushToPortal()}><CloudUpload className="mr-1.5 h-3.5 w-3.5" />{publishingPortal ? "Publishing…" : record.portalPublication ? "Update Live Package" : "Push to Portal"}</Button></div>
               <p className="text-center text-[10px] text-slate-500">{portalBrochureEligible ? "Publishing is confirmed only after protected backend readback." : "Portal accepts Brochure Costing packages only. B2B/B2C costing itineraries are internal and cannot be published."}</p>
               {validation.length > 0 && <div className="rounded-md border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900"><strong>Publish validation</strong><ul className="mt-1 list-disc pl-4">{validation.map((error) => <li key={error}>{error}</li>)}</ul></div>}
               <button type="button" onClick={() => setPortalPreview((value) => !value)} className="w-full text-[10px] text-primary underline">{portalPreview ? "Hide" : "Preview"} publishable package payload</button>
