@@ -114,15 +114,6 @@ export function CustomerQuotationPreview({
           <Button variant="outline" onClick={onRequestReview}>
             <Send className="mr-2 h-4 w-4" /> Request Review
           </Button>
-          <Button variant="outline" onClick={onSaveDraft}>
-            <Save className="mr-2 h-4 w-4" />
-            {draft.query_type === "Brochure" ? "Save Brochure Draft" : "Save Draft"}
-          </Button>
-          {draft.query_type === "Brochure" && (
-            <Button variant="outline" onClick={onExportDraft}>
-              <FileDown className="mr-2 h-4 w-4" /> Download Draft Backup
-            </Button>
-          )}
           {draft.query_type === "Brochure" && (
             <Button
               disabled={!canFinalize || isFinalizing}
@@ -131,6 +122,15 @@ export function CustomerQuotationPreview({
             >
               <ShieldCheck className="mr-2 h-4 w-4" />
               {isFinalizing ? "Finalizing…" : "Final"}
+            </Button>
+          )}
+          <Button variant="outline" onClick={onSaveDraft}>
+            <Save className="mr-2 h-4 w-4" />
+            {draft.query_type === "Brochure" ? "Save Brochure Draft" : "Save Draft"}
+          </Button>
+          {draft.query_type === "Brochure" && (
+            <Button variant="outline" onClick={onExportDraft}>
+              <FileDown className="mr-2 h-4 w-4" /> Download Draft Backup
             </Button>
           )}
           {draft.query_type !== "Brochure" && (
