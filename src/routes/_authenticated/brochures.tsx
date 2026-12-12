@@ -311,7 +311,7 @@ function BrochuresPage() {
             <SelectContent>
               <SelectItem value="all">All statuses</SelectItem>
               <SelectItem value="Draft">Draft</SelectItem>
-              <SelectItem value="Ready for Review">Ready for Review</SelectItem>
+              <SelectItem value="Ready for Review">Final · Pending Approval</SelectItem>
               <SelectItem value="Published">Published</SelectItem>
               <SelectItem value="Archived">Archived</SelectItem>
             </SelectContent>
@@ -469,7 +469,7 @@ function BrochureRow({
         {fmtDateShort(item.validity_from)} – {fmtDateShort(item.validity_till)}
       </td>
       <td className="p-3">
-        <Badge variant={item.status === "Published" ? "default" : "secondary"}>{item.status}</Badge>
+        <Badge variant={item.status === "Published" ? "default" : "secondary"}>{item.status === "Ready for Review" ? "Final · Pending Approval" : item.status}</Badge>
         <div className="mt-1 text-xs text-muted-foreground">V{item.version}</div>
       </td>
       <td className="p-3 text-xs">
@@ -478,6 +478,11 @@ function BrochureRow({
       </td>
       <td className="p-3">
         <div className="flex justify-end gap-1">
+          {item.source_kind !== "Reviewed PDF" && item.status !== "Archived" && item.source_quote_id && (
+            <Link to="/brochures/itineraries" search={{ programmeId: item.programme_id, quoteId: item.source_quote_id, brochureVersionId: item.id } as never}>
+              <Button size="sm" variant="outline">Link to Builder</Button>
+            </Link>
+          )}
           <Button size="icon" variant="ghost" title="View pricing matrix" onClick={onMatrix}>
             <TableProperties className="h-4 w-4" />
           </Button>
