@@ -1,6 +1,7 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { FileDown, Printer, Save, Send, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import type { QuoteDraft } from "@/lib/wizard/types";
 import { ConsolidatedNotesPreview } from "./ConsolidatedNotesPreview";
 import { FinalCostingWorkspace } from "./FinalCostingWorkspace";
@@ -81,6 +82,7 @@ export function CustomerQuotationPreview({
   onRequestReview,
 }: Props) {
   const printTargetRef = useRef<HTMLDivElement>(null);
+  const [confirmFinal, setConfirmFinal] = useState(false);
 
   return (
     <div className="space-y-5">
@@ -124,11 +126,11 @@ export function CustomerQuotationPreview({
           {draft.query_type === "Brochure" && (
             <Button
               disabled={!canFinalize || isFinalizing}
-              onClick={onFinalize}
-              title={finalizeBlockers.join(" ") || "Save this immutable Brochure pricing snapshot."}
+              onClick={() => setConfirmFinal(true)}
+              title={finalizeBlockers.join(" ") || "Confirm and save the final Brochure costing."}
             >
               <ShieldCheck className="mr-2 h-4 w-4" />
-              {isFinalizing ? "Saving..." : "Save Final Pricing Snapshot"}
+              {isFinalizing ? "Finalizing…" : "Final"}
             </Button>
           )}
           {draft.query_type !== "Brochure" && (
@@ -147,6 +149,30 @@ export function CustomerQuotationPreview({
           )}
         </div>
       </div>
+
+      {draft.query_type === "Brochure" && (
+        <AlertDialog open={confirmFinal} onOpenChange={setConfirmFinal}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Finalize this brochure?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Do you want to finalize this brochure? Confirming saves the completed costing
+                as its official immutable final pricing snapshot. It does not publish the
+                brochure to the Portal or bypass independent pricing approval.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isFinalizing}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={!canFinalize || isFinalizing}
+                onClick={() => { void onFinalize(); }}
+              >
+                Yes, Finalize
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       {!isFinalizing && finalizeBlockers.length > 0 && (
         <div className="no-print rounded-lg border border-red-200 bg-red-50/70 p-4 text-sm text-red-800">
