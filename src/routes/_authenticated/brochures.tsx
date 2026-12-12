@@ -1,9 +1,12 @@
 import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
-import { Archive, BookOpenCheck, CopyPlus, FileDown, Search, Send, TableProperties } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Archive, BookOpenCheck, CopyPlus, Eye, FileDown, FileText, Pencil, Search, Send, TableProperties } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { getItineraryBanner, listItineraries, type ItineraryRecord } from "@/lib/itineraries-store";
+import { createItineraryPdf } from "@/lib/itinerary-pdf";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -52,6 +55,66 @@ function BrochuresPage() {
   const [sourceId, setSourceId] = useState("");
   const [duration, setDuration] = useState("all");
   const [matrix, setMatrix] = useState<BrochureVersion | null>(null);
+  const [savedPackages, setSavedPackages] = useState<ItineraryRecord[]>([]);
+  const [previewPackage, setPreviewPackage] = useState<ItineraryRecord | null>(null);
+  const [previewBanner, setPreviewBanner] = useState("");
+
+  // Package identity is the saved Itinerary ID, never a new Brochure pricing copy.
+  // Keep edited-but-not-republished content visible while the live Portal revision exists.
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      void listItineraries()
+        .then((items) => {
+          if (active) setSavedPackages(items.filter((item) => item.portalPublication?.status === "published" || item.status === "Published"));
+        })
+        .catch((error: unknown) => {
+          if (active) toast.error(error instanceof Error ? error.message : "Could not read saved itinerary brochures.");
+        });
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { active = false; window.removeEventListener("focus", refresh); };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let url = "";
+    setPreviewBanner("");
+    if (previewPackage?.banner?.assetKey) {
+      void getItineraryBanner(previewPackage.banner.assetKey).then((blob) => {
+        if (!active || !blob) return;
+        url = URL.createObjectURL(blob);
+        setPreviewBanner(url);
+      }).catch(() => undefined);
+    }
+    return () => { active = false; if (url) URL.revokeObjectURL(url); };
+  }, [previewPackage?.id, previewPackage?.banner?.assetKey]);
+
+  const visiblePackages = useMemo(() => {
+    const needle = search.trim().toLocaleLowerCase();
+    return savedPackages
+      .filter((item) => !needle || [item.title, item.code, item.programmeName, item.programmeCode, item.route].join(" ").toLocaleLowerCase().includes(needle))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }, [savedPackages, search]);
+
+  const previewPackagePdf = async (item: ItineraryRecord) => {
+    // Open while the click gesture is active, to avoid asynchronous popup blocking.
+    const preview = window.open("about:blank", "_blank");
+    if (!preview) return toast.error("Allow a new tab to preview the brochure PDF.");
+    try {
+      const banner = item.banner ? await getItineraryBanner(item.banner.assetKey) : undefined;
+      const brochure = brochures.find((version) => version.id === item.brochureVersionId);
+      const quote = quotes.find((saved) => saved.id === item.costingQuoteId);
+      const blob = await createItineraryPdf(item, banner, { mode: "customer", brochure, quote });
+      const url = URL.createObjectURL(blob);
+      preview.location.href = url;
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      preview.close();
+      toast.error(error instanceof Error ? error.message : "Could not preview brochure PDF.");
+    }
+  };
   const savedCostings = useMemo(() => quotes.filter((quote) => Boolean(quote.brochure_source) || quote.draft_snapshot?.query_type === "Brochure").map((quote) => ({ quote, eligibility: savedBrochureCostingEligibility(quote) })), [quotes]);
   const eligible = useMemo(() => savedCostings.filter((item) => item.eligibility.eligible).map((item) => item.quote), [savedCostings]);
   const finalized = useMemo(() => brochures.filter((item) => item.status !== "Draft"), [brochures]);
@@ -190,6 +253,44 @@ function BrochuresPage() {
       )}
       </>}
       <Card className="mb-4 p-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-semibold">Published Itinerary Brochures</h2>
+            <p className="text-xs text-muted-foreground">Open the complete saved package, preview its customer PDF, or edit its content in Itinerary Builder. Updates reuse the same package identity.</p>
+          </div>
+          <Badge variant="secondary">{visiblePackages.length} package(s)</Badge>
+        </div>
+        {visiblePackages.length ? (
+          <div className="space-y-2">
+            {visiblePackages.map((item) => (
+              <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+                <div className="min-w-0 flex-1">
+                  <div className="font-semibold">{item.title || item.programmeName || "Untitled package"}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {item.code || item.programmeCode || "Code pending"} · {item.daysCount ?? item.days.length} Days / {item.nights ?? "?"} Nights · {item.programmeName}
+                  </div>
+                  <div className="mt-1 text-xs">
+                    {item.status === "Published" ? "Portal live" : "Portal live · Local edits saved as draft, not republished"}
+                    {item.portalPublication ? " · Revision " + item.portalPublication.revision : ""}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={() => setPreviewPackage(item)}><Eye className="mr-1 h-4 w-4" />Details</Button>
+                  <Button size="sm" variant="outline" onClick={() => void previewPackagePdf(item)}><FileText className="mr-1 h-4 w-4" />Preview PDF</Button>
+                  <Link to="/brochures/itineraries" search={{ itineraryId: item.id, view: "plan" } as never}>
+                    <Button size="sm"><Pencil className="mr-1 h-4 w-4" />Edit</Button>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground">No published itinerary brochures are saved in this browser yet. Finalize the Brochure costing, link it in Itinerary Builder, obtain independent pricing approval, and Push to Portal.</p>
+        )}
+        <p className="mt-3 text-[11px] text-muted-foreground">This list reads the current browser's saved itinerary records. Portal publishing uses the protected server and is not performed by viewing or editing here.</p>
+      </Card>
+
+            <Card className="mb-4 p-4">
         <div className="flex flex-wrap gap-3">
           <div className="relative min-w-64 flex-1">
             <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -224,6 +325,7 @@ function BrochuresPage() {
           </Select>
         </div>
       </Card>
+      <h2 className="mb-2 text-sm font-semibold">Final Pricing Versions</h2>
       <Card className="overflow-hidden p-0">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1150px] text-sm">
@@ -260,6 +362,57 @@ function BrochuresPage() {
           </div>
         )}
       </Card>
+      <Dialog open={Boolean(previewPackage)} onOpenChange={(open) => { if (!open) setPreviewPackage(null); }}>
+        <DialogContent className="max-h-[90vh] w-[95vw] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{previewPackage?.title || "Saved itinerary brochure"}</DialogTitle>
+            <DialogDescription>{previewPackage?.code || previewPackage?.programmeCode} · Complete saved itinerary content</DialogDescription>
+          </DialogHeader>
+          {previewPackage && (
+            <div className="space-y-4 text-sm">
+              {previewBanner && <img alt={previewPackage.title + " banner"} src={previewBanner} className="max-h-64 w-full rounded-lg object-cover" />}
+              <div className="grid gap-2 rounded-lg bg-muted/40 p-3 sm:grid-cols-2">
+                <p><strong>Programme:</strong> {previewPackage.programmeName}</p>
+                <p><strong>Duration:</strong> {previewPackage.daysCount ?? previewPackage.days.length} Days / {previewPackage.nights ?? "?"} Nights</p>
+                <p><strong>Route:</strong> {previewPackage.route || "Not entered"}</p>
+                <p><strong>Linked costing:</strong> {previewPackage.brochureVersionId ? "Brochure version linked" : "Not linked"}</p>
+                <p><strong>Portal:</strong> {previewPackage.portalPublication ? "Published, revision " + previewPackage.portalPublication.revision : "Not yet published"}</p>
+              </div>
+              <section><h3 className="font-semibold">Overview</h3><p className="whitespace-pre-wrap">{previewPackage.overview || "Not added"}</p></section>
+              <section>
+                <h3 className="font-semibold">Day-wise itinerary</h3>
+                {previewPackage.days.map((day) => (
+                  <div key={day.day} className="mt-2 rounded-lg border p-3">
+                    <h4 className="font-semibold">Day {day.day} · {day.title || day.route}</h4>
+                    {day.route && <p className="mt-1 text-xs text-muted-foreground">{day.route}</p>}
+                    {day.description && <p className="mt-2 whitespace-pre-wrap">{day.description}</p>}
+                    {day.sightseeing && <p className="mt-1 whitespace-pre-wrap"><strong>Sightseeing:</strong> {day.sightseeing}</p>}
+                    {day.activities && <p className="mt-1 whitespace-pre-wrap"><strong>Activities:</strong> {day.activities}</p>}
+                    {day.hotelNotes && <p className="mt-1 whitespace-pre-wrap"><strong>Stay:</strong> {day.hotelNotes}</p>}
+                    {day.meals && <p className="mt-1 text-xs">Meals: {day.meals}</p>}
+                  </div>
+                ))}
+              </section>
+              {(["highlights", "inclusions", "exclusions", "facts", "notes"] as const).map((key) => (
+                previewPackage[key].length > 0 && (
+                  <section key={key}>
+                    <h3 className="font-semibold capitalize">{key}</h3>
+                    <ul className="mt-1 list-disc space-y-1 pl-5">
+                      {previewPackage[key].map((line, index) => <li key={index} className="whitespace-pre-wrap">{line}</li>)}
+                    </ul>
+                  </section>
+                )
+              ))}
+              <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
+                <Button variant="outline" onClick={() => void previewPackagePdf(previewPackage)}>Preview customer PDF</Button>
+                <Link to="/brochures/itineraries" search={{ itineraryId: previewPackage.id, view: "plan" } as never}>
+                  <Button onClick={() => setPreviewPackage(null)}>Edit title, overview, banner & itinerary</Button>
+                </Link>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
       {matrix && <PricingMatrix brochure={matrix} close={() => setMatrix(null)} />}
     </div>
   );
