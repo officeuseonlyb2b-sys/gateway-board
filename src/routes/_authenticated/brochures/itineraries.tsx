@@ -754,10 +754,11 @@ function ItineraryMasterPage() {
       const programme = matchingCompletedCostingProgramme(quote, programmes, db.cities);
       const brochureVersion = matchingCompletedCostingBrochureVersion(quote, programme, brochures);
       const populated = itineraryFromCompletedCosting(record, quote, db.cities, programme, brochureVersion);
+      const masterEnrichment = enrichPdfItineraryFromTourMaster(populated.days, db.destination_cities || [], db.destination_tours || []);
       // Uploaded JSON can populate the local editor, but it cannot masquerade
       // as a server-authorised, immutable pricing snapshot for publication.
       setUploadedCosting(quote);
-      setRecord(populated);
+      setRecord({ ...populated, days: masterEnrichment.days });
       setProgrammeSearch(programme ? `${programme.code} · ${programme.name}` : "");
       setCostingSearch("");
       setTab("plan");
@@ -871,7 +872,8 @@ function ItineraryMasterPage() {
     }
     try {
       const linked = itineraryFromCompletedCosting(record, selected, db.cities, programme, brochureVersion);
-      setRecord(linked);
+      const masterEnrichment = enrichPdfItineraryFromTourMaster(linked.days, db.destination_cities || [], db.destination_tours || []);
+      setRecord({ ...linked, days: masterEnrichment.days });
       setProgrammeSearch(programme ? `${programme.code} · ${programme.name}` : "");
       setCostingSearch("");
       setUploadedCosting(selected);
