@@ -72,7 +72,23 @@ Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Res
   const banner=input.banner!; const bytes=Uint8Array.from(atob(banner.base64),c=>c.charCodeAt(0)); const path=`${String(input.itinerary.programmeId)}/${String(input.itinerary.id || input.itinerary.itineraryId)}/${crypto.randomUUID()}-${banner.name}`;
   const bucket="portal-package-banners-public"; const uploaded=await admin.storage.from(bucket).upload(path,bytes,{contentType:banner.contentType,upsert:false}); if(uploaded.error)return json({error:"Banner upload failed"},502);
   const version=crypto.randomUUID(); const baseUrl=Deno.env.get("SUPABASE_URL")!; const payload=publicPayload(input,{url:`${baseUrl}/storage/v1/object/public/${bucket}/${path}?v=${version}`,bucket,path,version}); const contentHash=await publicationContentHash(payload);
-  const existing=await admin.from("portal_packages").select("id,current_revision,slug").eq("programme_id",input.itinerary.programmeId).eq("itinerary_id",input.itinerary.itineraryId).maybeSingle(); if(existing.error)return json({error:"Publication lookup failed"},500);
+  const itineraryId = String(input.itinerary.itineraryId || "").trim();
+  const stableSlug = String(input.itinerary.code || "").toLowerCase().trim()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!itineraryId || !stableSlug) return json({error:"Saved itinerary ID and package code are required"},422);
+  // Same programme + itinerary updates the existing package; a code owned
+  // by a DIFFERENT itinerary can never be silently overwritten or duplicated.
+  const [existing, codeLookup] = await Promise.all([
+    admin.from("portal_packages").select("id,current_revision,slug,itinerary_id,programme_id")
+      .eq("programme_id",input.itinerary.programmeId).eq("itinerary_id",itineraryId).maybeSingle(),
+    admin.from("portal_packages").select("id,current_revision,slug,itinerary_id,programme_id")
+      .eq("slug",stableSlug).maybeSingle(),
+  ]);
+  if (existing.error || codeLookup.error) return json({error:"Publication identity lookup failed"},409);
+  if (codeLookup.data && codeLookup.data.id !== existing.data?.id)
+    return json({error:"Package code already belongs to another saved itinerary. Edit that live package; no duplicate was created."},409);
+  if (existing.data && existing.data.slug !== stableSlug)
+    return json({error:"Live package code cannot change when updating; keep the original code."},409);
   if (existing.data) { const prior=await admin.from("portal_package_revisions").select("revision").eq("package_id",existing.data.id).eq("content_hash",contentHash).maybeSingle(); if (prior.data) return json({packageId:existing.data.id,slug:existing.data.slug,version:prior.data.revision,url:`/packages/${existing.data.slug}`,status:"published"}); }
   const revision=existing.data ? existing.data.current_revision + 1 : 1; const row={id:existing.data?.id,programme_id:input.itinerary.programmeId,programme_code:input.itinerary.programmeCode,itinerary_id:input.itinerary.itineraryId,slug:existing.data?.slug || payload.slug,current_revision:revision,publication_state:"published",public_payload:payload,brochure_version_id:input.brochure.id,approved_snapshot_id:direct ? null : requested.approved_snapshot_id,banner_bucket:bucket,banner_path:path};
   const saved=await admin.from("portal_packages").upsert(row,{onConflict:"programme_id,itinerary_id"}).select("id,slug,current_revision").single(); if(saved.error)return json({error:"Publication write failed"},500);
