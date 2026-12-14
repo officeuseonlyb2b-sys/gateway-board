@@ -71,7 +71,7 @@ Deno.serve(async (request) => { if (request.method === "OPTIONS") return new Res
   const errors=validationErrors(input); if (errors.length || (approved && (approved.programme_id !== input.itinerary.programmeId || approved.route_fingerprint !== input.itinerary.routingFingerprint || approved.brochure_version_id !== input.brochure.id))) return json({error:"Validation failed",errors},422);
   const banner=input.banner!; const bytes=Uint8Array.from(atob(banner.base64),c=>c.charCodeAt(0)); const path=`${String(input.itinerary.programmeId)}/${String(input.itinerary.id || input.itinerary.itineraryId)}/${crypto.randomUUID()}-${banner.name}`;
   const bucket="portal-package-banners-public"; const uploaded=await admin.storage.from(bucket).upload(path,bytes,{contentType:banner.contentType,upsert:false}); if(uploaded.error)return json({error:"Banner upload failed"},502);
-  const bannerVersion=crypto.randomUUID(); const baseUrl=Deno.env.get("SUPABASE_URL")!; const payload=publicPayload(input,{url:`${baseUrl}/storage/v1/object/public/${bucket}/${path}?v=${bannerVersion}`,bucket,path,version}); const contentHash=await publicationContentHash(payload);
+  const bannerVersion=crypto.randomUUID(); const baseUrl=Deno.env.get("SUPABASE_URL")!; const payload=publicPayload(input,{url:`${baseUrl}/storage/v1/object/public/${bucket}/${path}?v=${bannerVersion}`,bucket,path,version:bannerVersion}); const contentHash=await publicationContentHash(payload);
   const itineraryId = String(input.itinerary.itineraryId || "").trim();
   const stableSlug = String(input.itinerary.code || "").toLowerCase().trim()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
