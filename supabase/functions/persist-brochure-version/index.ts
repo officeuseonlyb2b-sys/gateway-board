@@ -52,10 +52,14 @@ Deno.serve(async (request) => {
     return json({ error: "Final Brochure save was not confirmed by database readback" }, 502);
 
   const savedSnapshot = asRecord(stored.snapshot);
+  // Match the submitted quote/rate matrix as well as the saved row: the RPC
+  // must not acknowledge different priced content under a recycled UUID.
+  const submittedHash = await serverSnapshotHash(admin, brochure!).catch(() => null);
   const hash = savedSnapshot
     ? await serverSnapshotHash(admin, savedSnapshot).catch(() => null)
     : null;
   const verified = typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) &&
+    submittedHash === hash &&
     stored.authoritative_snapshot_hash === hash &&
     stored.id === brochure!.id &&
     stored.brochure_id === brochure!.brochure_id &&
