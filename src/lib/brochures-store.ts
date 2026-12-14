@@ -155,16 +155,18 @@ export function savedBrochureCostingEligibility(
     source.pax_max < source.pax_min
   )
     reasons.push("Invalid Pax range");
+  // EMP V23: a configured pax range may include unavailable pax (e.g. 13-15).
+  // Publish only saved, positive scenarios for actually priced pax.
   const rows = quote.rate_sheet_rows || [];
-  if (!rows.length) reasons.push("Missing Pax-range pricing");
-  else if (source) {
-    const expected = Array.from(
-      { length: source.pax_max - source.pax_min + 1 },
-      (_, index) => source.pax_min + index,
-    );
-    const missing = expected.filter((pax) => !rows.some((row) => row.pax === pax));
-    if (missing.length) reasons.push(`Missing Pax-range pricing for ${missing.join(", ")} Pax`);
-  }
+  const hasValidScenario = rows.some((row) =>
+    Number.isInteger(row.pax) &&
+    row.pax >= (source?.pax_min ?? 1) &&
+    row.pax <= (source?.pax_max ?? 0) &&
+    [row.single, row.double, row.triple, row.quad].some(
+      (price) => typeof price === "number" && Number.isFinite(price) && price > 0,
+    ),
+  );
+  if (!hasValidScenario) reasons.push("No valid positive saved selling-price scenarios were found");
   return { eligible: reasons.length === 0, reasons };
 }
 
@@ -292,7 +294,9 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
   return (quote.rate_sheet_rows || []).flatMap((row, rowIndex) =>
     occupancyRates.flatMap(([occupancy, rateKey]) => {
       const price = row[rateKey];
-      if (!Number.isFinite(price) || price <= 0) return [];
+      if (!Number.isInteger(row.pax) || !quote.brochure_source ||
+          row.pax < quote.brochure_source.pax_min || row.pax > quote.brochure_source.pax_max ||
+          !Number.isFinite(price) || price <= 0) return [];
       return [
         {
           id: `${row.option_key}-${row.transport_variation_id || row.vehicle}-${row.pax}-${occupancy}-${row.brochure_validity_from || ""}-${row.brochure_validity_till || ""}`,
@@ -301,8 +305,8 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
           accommodation_option_id: row.option_key,
           transport: row.vehicle,
           transport_variation_id: row.transport_variation_id,
-          validity_from: row.brochure_validity_from,
-          validity_till: row.brochure_validity_till,
+          validity_from: row.brochure_validity_from || quote.brochure_source.validity_from,
+          validity_till: row.brochure_validity_till || quote.brochure_source.validity_till,
           occupancy,
           price_per_person: price,
           group_total: price * row.pax,
