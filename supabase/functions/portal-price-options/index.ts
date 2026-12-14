@@ -15,7 +15,12 @@ Deno.serve(async (request) => {
   if (!body.packageId?.trim()) return json({ error: "Package ID is required" }, 422);
   const packageRow = await admin.from("portal_packages").select("brochure_version_id,publication_state").eq("id", body.packageId).maybeSingle();
   if (packageRow.error || !packageRow.data || packageRow.data.publication_state !== "published") return json({ error: "Published package not found" }, 404);
-  const rows = await admin.from("portal_package_prices").select("accommodation_option_id,hotel_category,transport_variation_id,transport_description,occupancy,validity_from,validity_till").eq("package_id", body.packageId).eq("brochure_version_id", packageRow.data.brochure_version_id);
+  const rows = await admin.from("portal_package_prices").select("pax,accommodation_option_id,hotel_category,transport_variation_id,transport_description,occupancy,validity_from,validity_till").eq("package_id", body.packageId).eq("brochure_version_id", packageRow.data.brochure_version_id);
   if (rows.error) return json({ error: "Pricing options unavailable" }, 500);
-  return json({ options: rows.data });
+  // Only pax with saved, positive published scenarios appear here. Never
+  // advertise 13–15 merely because the source costing configured up to 15.
+  const availablePax = [...new Set((rows.data || []).map((row) => row.pax))]
+    .filter((pax): pax is number => Number.isInteger(pax) && pax > 0)
+    .sort((left, right) => left - right);
+  return json({ options: rows.data, availablePax });
 });
