@@ -16,3 +16,8 @@ verify_jwt = false
 
 [functions.invite-employee]
 verify_jwt = false
+
+[functions.portal-submit-query]
+# The handler validates the bearer token and active portal-agent mapping itself,
+# and must receive CORS preflight requests before a user JWT is available.
+verify_jwt = false
