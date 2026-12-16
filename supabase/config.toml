@@ -21,3 +21,8 @@ verify_jwt = false
 # The handler validates the bearer token and active portal-agent mapping itself,
 # and must receive CORS preflight requests before a user JWT is available.
 verify_jwt = false
+
+[functions.portal-public-packages]
+# This unauthenticated catalog endpoint exposes only the explicit public payload
+# projection and must receive browser CORS preflight requests.
+verify_jwt = false

@@ -31,6 +31,7 @@
     "test:brochure-hotel-selection": "node scripts/test-brochure-hotel-selection.mjs",
     "test:portal-publication": "tsx scripts/test-portal-publication-contract.ts",
     "test:portal-submit-query": "tsx scripts/test-portal-submit-query-contract.ts",
+    "test:portal-public-catalog": "tsx scripts/test-portal-public-catalog-contract.ts",
     "test:portal-edge-handlers": "node scripts/test-portal-edge-handlers.mjs",
     "test:hotel-master-recovery": "node scripts/test-hotel-master-recovery.mjs",
     "test:hotel-master-recovery-workbooks": "node scripts/test-hotel-master-recovery-workbooks.mjs",
