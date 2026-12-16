@@ -32,6 +32,21 @@ export function isPortalBrochureCostingLink(
   quote: SavedQuote | undefined,
   version: BrochureVersion | undefined,
 ): boolean {
+  if (version?.source_kind === "Reviewed PDF") {
+    const sha = record.sourcePdfSha256 || "";
+    return Boolean(record.importIdentity?.startsWith("crm-pdf-review:") &&
+      /^[a-f0-9]{64}$/.test(sha) &&
+      version.source_quote_id === "pdf:sha256:" + sha &&
+      version.source_quote_hash === sha &&
+      record.costingQuoteId === version.source_quote_id &&
+      ["Ready for Review", "Published"].includes(version.status) &&
+      version.validation_errors.length === 0 &&
+      record.programmeId && record.routingFingerprint &&
+      version.programme_id === record.programmeId &&
+      version.route_fingerprint === record.routingFingerprint &&
+      record.brochureVersionId === version.id);
+  }
+
   return Boolean(
     quote && version &&
     isCompletedItineraryCosting(quote) &&
@@ -127,10 +142,25 @@ export function itineraryFromCompletedCosting(
     const to = destinations.length ? destinations : [cityName(day.to_city || day.city_id || sourceProgrammeDay?.destination_city)];
     const stops = unique([from, ...to]);
     previousDestination = cityName(day.city_id) || to.at(-1) || from;
+    // Keep original city context for exact Destination Tour Master descriptions.
+    const byCity = new Map<string, { city: string; title: string }>();
+    const addTour = (city: string, title: string) => {
+      const resolvedCity = cityName(city);
+      const cleanedTitle = trim(title);
+      if (!resolvedCity || !cleanedTitle) return;
+      const key = resolvedCity.toLocaleLowerCase() + "|" + cleanedTitle.toLocaleLowerCase();
+      if (!byCity.has(key)) byCity.set(key, { city: resolvedCity, title: cleanedTitle });
+    };
+    for (const [city, titles] of Object.entries(day.tours_selected_by_city || {}))
+      for (const title of titles) addTour(city, title);
+    for (const [city, title] of Object.entries(day.tour_titles_by_city || {})) addTour(city, title);
+    const fallbackTitle = trim(day.tour_title);
+    if (fallbackTitle && ![...byCity.values()].some((selection) => same(selection.title, fallbackTitle)))
+      addTour(day.to_city_id || day.city_id || to.at(-1) || "", fallbackTitle);
+    const tourSelections = [...byCity.values()];
     const selectedTitles = unique([
-      ...(day.tour_title ? [day.tour_title] : []),
-      ...Object.values(day.tours_selected_by_city || {}).flat(),
-      ...Object.values(day.tour_titles_by_city || {}).flat(),
+      ...(fallbackTitle ? [fallbackTitle] : []),
+      ...tourSelections.map((selection) => selection.title),
     ]);
     const sourceText = trim(day.program) || trim(sourceProgrammeDay?.program_text);
     const sourceTitle = selectedTitles.join(" · ") || trim(day.day_name) || trim(sourceProgrammeDay?.program_text);
@@ -146,6 +176,7 @@ export function itineraryFromCompletedCosting(
       overnightCity: day.overnight ? cityName(day.city_id) : "",
       travelMode: day.travel_by || sourceProgrammeDay?.travel_mode,
       tourTitles: selectedTitles,
+      tourSelections,
       meals: sourceHotel?.meal_plan && sourceHotel.meal_plan !== "—" ? sourceHotel.meal_plan : "",
       description: sourceText,
       sightseeing: selectedTitles.join(" · "),

@@ -1,5 +1,8 @@
 import type { ItineraryDay, ItineraryRecord } from "@/lib/itineraries-store";
 import { readLandServiceDays } from "@/lib/pdf-land-service-mapping";
+import { recoverLongFormLandDays } from "@/lib/pdf-longform-land-days";
+import { extractProvisionalPackageReferencePrices } from "@/lib/pdf-reference-package-prices";
+import { isThreePageCommercialMatrixPdf, parseThreePageCommercialMatrixPdf } from "@/lib/itinerary-costing-pdf-matrix-adaptive";
 
 /** Text-only extraction: raw quote-review PDFs are untrusted, non-authoritative input. */
 export type PdfQuoteFragment = { page: number; x: number; y: number; text: string };
@@ -63,6 +66,10 @@ export function parseBrochureCostingPdfFragments(
   fragments: readonly PdfQuoteFragment[],
   fileName: string,
 ): PdfCostingDraft {
+  // Read 3-page Matrix by headings, not 7-page price coordinates.
+  if (isThreePageCommercialMatrixPdf(fragments))
+    return parseThreePageCommercialMatrixPdf(fragments, fileName);
+
   const lines = quotePdfLines(fragments);
   const allText = lines.map((line) => line.text).join(" ");
   if (!/Final Quotation Review/i.test(allText) || !/Trip Information/i.test(allText))
@@ -124,10 +131,68 @@ export function parseBrochureCostingPdfFragments(
     item.x >= 253 && item.x < 475 && item.y >= 70 && item.y < 285))
     .filter((line) => /Brochure Rate Not Configured/i.test(line.text)).length;
 
-  const mealPage = fragments.filter((item) => item.page === 4);
-  const dayAnchors = quotePdfLines(mealPage.filter((item) => item.x < 77 && item.y >= 66 && item.y < 247))
-    .filter((line) => /^Day\s+\d+$/i.test(line.text))
-    .sort((a,b)=>a.y-b.y);
+  // Locate the day-wise meals/route table dynamically instead of
+  // assuming it always appears on PDF page 4.
+  const pageNumbers = [...new Set(fragments.map((item) => item.page))]
+    .sort((a, b) => a - b);
+
+  const findDayAnchors = (
+    pageFragments: PdfQuoteFragment[],
+    relaxed = false,
+  ) => quotePdfLines(
+    pageFragments.filter((item) =>
+      item.x < (relaxed ? 110 : 77) &&
+      item.y >= (relaxed ? 45 : 66) &&
+      item.y < (relaxed ? 800 : 247)
+    ),
+  )
+    .filter((line) => /^Day\s*0*\d+\s*[:.)-]?$/i.test(line.text))
+    .sort((a, b) => a.y - b.y);
+
+  // Prefer the original table geometry for backward compatibility.
+  // If it is absent, search other pages and a wider page region.
+  const candidates = pageNumbers.map((page) => {
+    const items = fragments.filter((item) => item.page === page);
+    const strict = findDayAnchors(items);
+    const relaxed = strict.length ? strict : findDayAnchors(items, true);
+
+    const numbers = relaxed.map((line) => {
+      const match = line.text.match(/^Day\s*0*(\d+)/i);
+      return match ? Number(match[1]) : 0;
+    });
+
+    const uniqueNumbers = [...new Set(numbers)].sort((a, b) => a - b);
+    const consecutiveFromOne = uniqueNumbers.length > 0 &&
+      uniqueNumbers.every((number, index) => number === index + 1);
+
+    const pageText = quotePdfLines(items)
+      .map((line) => line.text)
+      .join(" ");
+
+    const tableHeading = /meals?|meal\s*plan|day.wise/i.test(pageText);
+
+    return {
+      page,
+      items,
+      anchors: relaxed,
+      score:
+        (consecutiveFromOne ? 100 : 0) +
+        (tableHeading ? 20 : 0) +
+        uniqueNumbers.length * 10 +
+        (strict.length ? 5 : 0),
+    };
+  });
+
+  const selectedTable = candidates
+    .filter((candidate) => candidate.anchors.length > 0)
+    .sort((a, b) =>
+      b.score - a.score ||
+      b.anchors.length - a.anchors.length ||
+      a.page - b.page
+    )[0];
+
+  const mealPage = selectedTable?.items ?? [];
+  const dayAnchors = selectedTable?.anchors ?? [];
   if (!dayAnchors.length)
     throw new Error("The PDF has no readable Day-wise meals/route table. Upload a text-selectable CRM PDF, not a screenshot or scanned document.");
 
@@ -170,6 +235,13 @@ export function parseBrochureCostingPdfFragments(
     };
   });
 
+  // Long-form CRM reviews can put Day 3 on the NEXT Meals page. The complete
+  // 1..N sequence is recoverable instead from its numbered Land Services table.
+  // Only use this source when every day and route is explicitly present;
+  // never fabricate a missing touring day or use selling-price table text.
+  const verifiedLandDays = durationDays ? recoverLongFormLandDays(fragments, durationDays) : null;
+  const completedDays = verifiedLandDays || days;
+
   const inclusions = unique([
     ...paragraphs(fragments, 4, 60, 415, 473, 590),
     ...paragraphs(fragments, 5, 58, 426, 18, 243),
@@ -202,28 +274,32 @@ export function parseBrochureCostingPdfFragments(
   if (reviewAlerts.length) warnings.push(...reviewAlerts.map((item) => "Review: " + item));
   if (!programme) warnings.push("Programme name could not be read; please enter it manually.");
   warnings.push("Programme code is not present in this PDF; please enter the correct Programme code manually.");
-  if (days.some((day) => !day.route)) warnings.push("Some day-wise routes could not be reliably read; please review them.");
-  if (!landDays.length) warnings.push("Land Services day and tour-title rows could not be mapped reliably from this PDF. Check all day tours manually.");
-  if (days.some((day) => day.cities.includes("Maheshwar") && day.cities.includes("Mandu")))
+  if (completedDays.some((day) => !day.route)) warnings.push("Some day-wise routes could not be reliably read; please review them.");
+  if (verifiedLandDays && verifiedLandDays.length !== days.length)
+    warnings.push(`All ${verifiedLandDays.length} touring days recovered from the PDF Land Services table (the Meals table spans pages). Review dates and day descriptions before saving.`);
+  if (!landDays.length && !verifiedLandDays) warnings.push("Land Services day and tour-title rows could not be mapped reliably from this PDF. Check all day tours manually.");
+  if (completedDays.some((day) => day.cities.includes("Maheshwar") && day.cities.includes("Mandu")))
     warnings.push("Check multi-stop route order (Maheshwar / Mandu) against Land Services and overnight hotel plan; PDF sections may disagree.");
   warnings.push("Detailed day-by-day narrative descriptions are absent from this pricing PDF and must be added manually or sourced from a verified saved CRM Programme.");
   warnings.push("PDF import is editable content only. It does not grant a valid Brochure pricing snapshot, approval, or Portal publication.");
 
-  const startCity = days[0]?.cities[0] || routeSummary.split("→")[0]?.trim() || "";
-  const endCity = days.at(-1)?.cities.at(-1) || "";
+  const startCity = completedDays[0]?.cities[0] || routeSummary.split("→")[0]?.trim() || "";
+  const endCity = completedDays.at(-1)?.cities.at(-1) || "";
   const noteItems = unique([
     ...pleaseNotes,
     ...optionals.map((item) => "Optional / Supplement — " + item),
   ]);
+  const printed = extractProvisionalPackageReferencePrices(fragments);
+  if (printed.prices.length) warnings.push(...printed.warnings);
   const data: Partial<ItineraryRecord> = {
     title: programme,
     code: "",
     nights,
-    daysCount: durationDays || days.length,
+    daysCount: durationDays || completedDays.length,
     startCity,
     endCity,
-    route: days.map((day) => day.route).filter(Boolean).join(" | ") || routeSummary,
-    days,
+    route: completedDays.map((day) => day.route).filter(Boolean).join(" | ") || routeSummary,
+    days: completedDays,
     overview: "",
     inclusions,
     exclusions,
@@ -236,7 +312,7 @@ export function parseBrochureCostingPdfFragments(
     notes: noteItems,
     importIdentity: quoteNumber ? "crm-pdf-review:" + quoteNumber.toLocaleLowerCase() : undefined,
     importWarnings: warnings,
-    sourcePricing: [{ source: "Quotation Review PDF", status: "Review only — prices NOT verified or authorised for Portal publication" }],
+    sourcePricing: printed.prices.length ? printed.prices : [{ source: "Quotation Review PDF", status: "Review only — prices NOT verified or authorised for Portal publication" }],
     fieldSources: {
       title: "PDF", nights: "PDF", daysCount: "PDF", startCity: "PDF",
       endCity: "PDF", route: "PDF", days: "PDF", inclusions: "PDF",

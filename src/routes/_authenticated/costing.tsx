@@ -143,6 +143,8 @@ import {
 import { computeScenario } from "@/lib/wizard/scenario";
 import { buildLandPart } from "@/lib/wizard/costsheet";
 import { isRoutingReady, validateQuoteForFinalization } from "@/lib/wizard/validation";
+import { withBrochureSaveStage, withVerifiedFinalPricing } from "@/lib/brochure-save-stage";
+// EMP_BROCHURE_STAGE_AND_NO_DUPLICATE_V1
 import { brochureSellingValidityError } from "@/lib/wizard/brochure-validation";
 
 import { findRatePlan, availableMealPlans } from "@/lib/wizard/rate-lookup";
@@ -545,7 +547,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         )
       : undefined;
   const draftFingerprint = (value: QuoteDraft) =>
-    JSON.stringify({ ...value, updated_at: undefined });
+    JSON.stringify({ ...value, updated_at: undefined, emp_brochure_save_stage: undefined, emp_final_pricing_snapshot: undefined });
   const currentDraftFingerprint = draft ? draftFingerprint(draft) : "";
   const lastPersistedDraftFingerprint = activeDraftRecord
     ? draftFingerprint(activeDraftRecord.wizard_state)
@@ -576,11 +578,12 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         ...(!draft?.program_id
           ? ["Programme: Select a canonical Programme before saving a Brochure pricing snapshot."]
           : []),
-        ...(unchangedFromSavedVersion
-          ? [
-              "Snapshot: This exact Brochure draft is already saved. Change the draft before saving another snapshot.",
-            ]
-          : []),
+        // V121: This exact Brochure draft may already have a LOCAL immutable
+        // snapshot while the protected CRM Cloud receipt is still missing.
+        // Let Step 10 retry: saveBrochureQuote and createBrochureFromQuote
+        // reuse their exact source ID/content. The server still has to return
+        // the matching Brochure ID and a valid SHA-256 before marking Final.
+        // Never bypass review blockers or permit an unverified Portal Push.
         ...(brochureValidityError ? [brochureValidityError] : []),
         ...(finalizationReview?.blockers.map((item) => `${item.section}: ${item.message}`) ?? []),
       ]
@@ -835,7 +838,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
   // Keep a resumable named draft in sync after the recipient is known. The
   // generated quote is written separately and is never used as an editable draft.
   useEffect(() => {
-    if (!initialized || !draft || (step < 2 && !currentDraftId)) return;
+    if (!initialized || !draft || (step < 2 && !currentDraftId) || (draft.query_type === "Brochure" && !draft.program_id && !currentDraftId)) return;
     const timer = window.setTimeout(() => {
       const state = draft.step === step ? draft : { ...draft, step };
       let id: string;
@@ -903,6 +906,11 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
     const next = {
       ...current,
       ...patch,
+      // Any actual brochure content edit moves a previously Final costing back to Draft.
+      ...(current.query_type === "Brochure" &&
+          (current as QuoteDraft & {emp_brochure_save_stage?: string}).emp_brochure_save_stage === "final" &&
+          Object.keys(patch).some(key => key !== "step" && key !== "updated_at")
+        ? {emp_brochure_save_stage: "draft" as const, emp_final_pricing_snapshot: undefined} : {}),
       ...(customizedRoutingChanged && patch.customized_routing_saved !== true
         ? {
             customized_routing_saved: false,
@@ -1112,19 +1120,39 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           latest.program_name || undefined,
           dbData.cities,
         );
-        try { await persistAuthoritativeBrochureVersion(brochure, quote); }
-        catch (error) { toast.warning(`Brochure remains safely stored in this browser; cloud persistence failed and can be retried: ${error instanceof Error ? error.message : "unknown error"}`); }
+        let authoritativeConfirmed = false;
+        let cloudPersistenceError = "";
+        try {
+          await persistAuthoritativeBrochureVersion(brochure, quote);
+          authoritativeConfirmed = true;
+        } catch (error) {
+          cloudPersistenceError = error instanceof Error ? error.message : "unknown error";
+          // A locally generated reference matrix is not a server-confirmed Final.
+          // Never label the CRM Cloud source Final if the source hash and version
+          // were not acknowledged by the protected pricing persistence endpoint.
+          toast.warning(`Final pricing NOT confirmed by CRM Cloud: ${cloudPersistenceError}. Local quote and rate rows are preserved for review and retry.`);
+        }
         let draftPersistenceWarning = "";
         let editableDraftSaved = false;
         try {
-          persistToDrafts(latest, { silent: true, name: latest.program_name || "Brochure draft" });
+          // The Final tab and its saved prices must travel together to other
+          // CRM Cloud sessions. Never attach unconfirmed numbers as authoritative.
+          const finalDraft = authoritativeConfirmed
+            ? withVerifiedFinalPricing(latest, quote, brochure)
+            : withBrochureSaveStage(latest, "draft");
+          persistToDrafts(finalDraft, { silent: true, name: latest.program_name || "Brochure draft" });
+          writeDraft(finalDraft);
           editableDraftSaved = true;
         } catch (error) {
           draftPersistenceWarning = error instanceof Error ? error.message : "The editable draft could not be refreshed.";
         }
         if (editableDraftSaved) setLastSavedDraftFingerprint(draftFingerprint(latest));
+        if (!authoritativeConfirmed) {
+          toast.error(`Final pricing is NOT server-confirmed; Portal Push stays blocked. Resolve Cloud persistence, then use Final again to retry the same saved quote/version. ${cloudPersistenceError}${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`, { duration: 12000 });
+          return;
+        }
         toast.success(
-          `Final Brochure pricing snapshot V${brochure.version} saved under ${brochure.programme_name}. Local IndexedDB was preserved.${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`,
+          `Server-confirmed Final Brochure pricing snapshot V${brochure.version} saved under ${brochure.programme_name}. Original price rows are preserved.${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`,
         );
         return;
       }
@@ -1325,7 +1353,9 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
                   const name =
                     window.prompt("Name this draft (optional):", draft.program_name || "") ||
                     undefined;
-                  persistToDrafts(latest, { name });
+                  const savedDraft = withBrochureSaveStage(latest, "draft");
+                  persistToDrafts(savedDraft, { name });
+                  if (latest.query_type === "Brochure") writeDraft(savedDraft);
                   toast.success("Draft saved and available in Drafts.");
                 } catch (error) {
                   const diagnostic = quotationOperationDiagnostic("save draft", error);
@@ -2567,6 +2597,32 @@ function BrochureProgrammeSelector({ draft, set }: StepProps) {
         </Popover>
       </div>
       {selected && <BrochureProgrammeDetails programme={selected} />}
+      <div className="rounded-lg border p-4 space-y-3" data-emp-feature="v116-brochure-program-categories">
+        <div>
+          <Label>Program Category</Label>
+          <p className="text-xs text-muted-foreground mt-1">Select one or more tags for this brochure. Tags are saved with this brochure costing draft.</p>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Program Category">
+          {CATEGORY_TAGS.map((tag) => {
+            const selected = draft.categories.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => set({ categories: selected ? draft.categories.filter((item) => item !== tag) : [...draft.categories, tag] })}
+                className={cn(
+                  "px-4 py-2 rounded-full border-2 text-sm font-medium transition-colors",
+                  selected ? "bg-accent text-accent-foreground border-accent" : "bg-background border-border hover:border-primary/40",
+                )}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">Selected for brochure: {draft.categories.length ? draft.categories.join(", ") : "None"}</p>
+      </div>
     </div>
   );
 }

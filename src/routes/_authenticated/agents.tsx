@@ -56,6 +56,10 @@ function AgentsRoute() {
   return id ? <Outlet /> : <AgentsPage />;
 }
 
+import { PortalAgentRegistrations } from "@/components/PortalAgentRegistrations";
+import { LegacyPortalAgents } from "@/components/LegacyPortalAgents";
+import { AgentMasterOverview } from "@/components/AgentMasterOverview";
+
 const PAGE_SIZE = 25;
 
 const money = (value: number) => {
@@ -103,6 +107,7 @@ function AgentsPage() {
   const navigate = useNavigate();
   const agents = useAgents();
   const queries = useAccessibleQueries();
+  const [legacyCount, setLegacyCount] = useState<number | null>(null);
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<string>("all");
   const [stateF, setStateF] = useState<string>("all");
@@ -189,6 +194,11 @@ function AgentsPage() {
           <Plus className="h-4 w-4 mr-1" /> Add Agent
         </Button>
       </div>
+
+      <AgentMasterOverview crmCount={agents.length} legacyCount={legacyCount} />
+      <PortalAgentRegistrations />
+      <LegacyPortalAgents onCount={setLegacyCount} />
+      <div className="flex items-center gap-2 border-b pb-2 pt-2"><Users className="h-5 w-5 text-sky-700"/><h2 className="text-xl font-bold">CRM Agents ({agents.length})</h2><Badge variant="secondary">CRM Agent Master</Badge></div>
 
       <Card className="p-4">
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">

@@ -400,6 +400,18 @@ export async function saveBrochureQuote(q: SavedQuote): Promise<SavedQuote> {
   if (q.draft_snapshot?.query_type !== "Brochure" || !q.brochure_source?.programme_id) {
     throw new Error("A Brochure snapshot requires its complete Brochure draft and canonical Programme metadata.");
   }
+  // Repeated Final clicks with the same immutable price content reuse the saved snapshot.
+  const existingFinal = (await listBrochureQuoteSnapshots()).find((saved) =>
+    saved.costing_complete === true &&
+    saved.status !== "Void" && saved.status !== "Superseded" &&
+    saved.brochure_source?.programme_id === q.brochure_source?.programme_id &&
+    JSON.stringify(saved.draft_snapshot) === JSON.stringify(q.draft_snapshot) &&
+    JSON.stringify(saved.brochure_source) === JSON.stringify(q.brochure_source) &&
+    JSON.stringify(saved.rate_sheet_rows ?? []) === JSON.stringify(q.rate_sheet_rows ?? []) &&
+    JSON.stringify(saved.scenarios ?? []) === JSON.stringify(q.scenarios ?? []) &&
+    JSON.stringify(saved.totals ?? null) === JSON.stringify(q.totals ?? null)
+  );
+  if (existingFinal) return existingFinal;
   if (readFromStorage().some((quote) => quote.id === q.id)) {
     throw new Error("This snapshot ID is already used by a local quote. No existing quote was replaced.");
   }

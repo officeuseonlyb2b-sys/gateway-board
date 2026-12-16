@@ -3,6 +3,10 @@ import { useSyncExternalStore } from "react";
 import type { QuoteDraft } from "./wizard/types";
 import { normalizeDraft } from "./wizard/store";
 import { getQuotationScope } from "./query-for";
+import { brochureCostingKey, sameBrochureCosting } from "./brochure-save-stage";
+// EMP_BROCHURE_STAGE_AND_NO_DUPLICATE_V1
+import { draftContentSignature, scheduleSharedBrochureAutosave } from "./shared-brochure-cloud";
+// EMP_SHARED_BROCHURE_CLOUD_FRONTEND_V1
 
 const KEY = "mp_tourism_drafts";
 const SESSION_KEY = "mp_tourism_drafts_session";
@@ -91,8 +95,9 @@ function getSnapshot(): DraftRecord[] {
   return cache;
 }
 
-function writeAll(list: DraftRecord[]) {
+function writeAll(list: DraftRecord[], opts?: { skipCloud?: boolean }) {
   if (!isBrowser()) return;
+  const old = read();
   const serialized = JSON.stringify(list);
   try {
     localStorage.setItem(KEY, serialized);
@@ -118,6 +123,18 @@ function writeAll(list: DraftRecord[]) {
   cache = list;
   inited = true;
   listeners.forEach((listener) => listener());
+  // Only changed/new Brochure copies are autosaved. Local legacy data is not
+  // uploaded merely because the CRM opens. Remote hydration uses skipCloud.
+  if (!opts?.skipCloud) {
+    const previous = new Map(old.map((draft) => [draft.id, draft]));
+    for (const draft of list) {
+      if (draft.wizard_state.query_type !== "Brochure") continue;
+      const before = previous.get(draft.id);
+      if (!before || draftContentSignature(before) !== draftContentSignature(draft)) {
+        scheduleSharedBrochureAutosave(draft, before);
+      }
+    }
+  }
 }
 
 function uid() {
@@ -140,6 +157,35 @@ function deriveName(state: QuoteDraft): string {
 export function upsertDraft(state: QuoteDraft, id?: string, name?: string): string {
   const list = read();
   const now = new Date().toISOString();
+  // Repeated background saves must update the same logical costing, never create a copy.
+  // An existing different costing is NOT overwritten; the author must Resume it instead.
+  if (!id && state.query_type === "Brochure") {
+    const candidateName = (name?.trim() || deriveName(state)).trim();
+    const identicalAny = list.find(row => row.wizard_state.query_type === "Brochure" &&
+      row.draft_name.trim().toLocaleLowerCase() === candidateName.toLocaleLowerCase() &&
+      sameBrochureCosting(row.wizard_state, state));
+    if (identicalAny) id = identicalAny.id;
+  }
+  if (!id && state.query_type === "Brochure" && state.program_id?.trim()) {
+    const candidateName = (name?.trim() || deriveName(state)).trim();
+    const logicalKey = brochureCostingKey({draft_name:candidateName, wizard_state:state});
+    const matches = list.filter(row => row.wizard_state.query_type === "Brochure" && brochureCostingKey(row) === logicalKey);
+    if (matches.length > 0) {
+      const identical = matches.find(row => sameBrochureCosting(row.wizard_state, state));
+      if (identical) id = identical.id;
+      else throw new Error("A brochure costing for this Programme and name already exists. Open that draft with Resume; a duplicate was NOT created.");
+    }
+  }
+  // A partial draft selecting an existing Programme must not create another
+  // costing under a different ID just because it was autosaved before selection.
+  if (id && state.query_type === "Brochure" && state.program_id?.trim()) {
+    const oldRow = list.find(row => row.id === id);
+    const proposed = brochureCostingKey({draft_name:name?.trim() || oldRow?.draft_name || deriveName(state),wizard_state:state});
+    const previous = oldRow ? brochureCostingKey(oldRow) : "";
+    if (proposed && proposed !== previous && list.some(row => row.id !== id && brochureCostingKey(row) === proposed)) {
+      throw new Error("This Programme costing already exists. Resume it instead of creating a second copy.");
+    }
+  }
   if (id) {
     const idx = list.findIndex((d) => d.id === id);
     if (idx >= 0) {
@@ -178,6 +224,7 @@ export function getDraft(id: string): DraftRecord | null {
 
 /** Create a fully independent editable draft. Finalized-version lineage is not duplicated. */
 export function duplicateDraft(source: DraftRecord, name?: string): DraftRecord {
+  if (source.wizard_state.query_type === "Brochure") throw new Error("Brochure copies are disabled. Use Resume to edit the existing costing.");
   const copiedState = cloneDraft(source.wizard_state);
   // Preserve completed workflow progress even when the source was last open
   // on an earlier editable step.
@@ -236,4 +283,25 @@ export function migrateLegacyDraft(): string | null {
   } catch {
     return null;
   }
+}
+
+/** Mirroring is explicit and never overwrites divergent local data. */
+export function mirrorCloudBrochureDraftLocally(
+  draft: DraftRecord,
+  expectedLocalSignature?: string,
+): boolean {
+  const rows = read();
+  const existing = rows.find((row) => row.id === draft.id);
+  if (existing) {
+    const actual = draftContentSignature(existing);
+    const cloud = draftContentSignature(draft);
+    if (actual !== cloud && actual !== expectedLocalSignature) return false;
+  }
+  writeAll([draft, ...rows.filter((row) => row.id !== draft.id)], { skipCloud: true });
+  return true;
+}
+
+/** After a confirmed cloud deletion, clear only this browser's matching copy. */
+export function removeLocalDraftAfterCloudDelete(id: string): void {
+  writeAll(read().filter((row) => row.id !== id), { skipCloud: true });
 }
