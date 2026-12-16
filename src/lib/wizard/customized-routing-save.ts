@@ -14,6 +14,7 @@ import {
 } from "@/lib/itineraries-store";
 import { programmeRoutingFingerprint } from "@/lib/programme-routing-identity";
 import type { QuoteDraft, RoutingDay } from "@/lib/wizard/types";
+import type { CloudRouting } from "@/lib/crm-routing-registry";
 
 export interface RoutingCity {
   id: string;
@@ -29,6 +30,27 @@ export interface CustomizedRoutingSaveResult {
 }
 
 const normalized = (value: string | undefined) => (value || "").trim().toLocaleLowerCase();
+
+/** Fail closed when the existing cloud registry already owns this code. */
+export function resolveProgrammeForNewRouting(draft: QuoteDraft, _programmes: SavedProgram[], cloud: CloudRouting[]): undefined {
+  const code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
+  if (!code) return undefined;
+  const owner = cloud.find((row) => row.programme_code.trim().toUpperCase() === code);
+  if (owner?.active) {
+    throw new Error(`Programme Code ${code} is already occupied by active routing “${owner.programme_name}” (${owner.programme_id}). Choose a different code; the existing routing was not changed.`);
+  }
+  if (owner) throw new Error(`Programme Code ${code} is already occupied by inactive routing “${owner.programme_name}” (${owner.programme_id}). Choose a different code; the existing routing was not changed.`);
+  return undefined;
+}
+
+/** Create a fresh local ID for a code verified absent from the shared registry. */
+export function newProgrammeRoutingIdentity(draft: QuoteDraft): SavedProgram {
+  const code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
+  const name = (draft.new_program_name || draft.program_name || "").trim();
+  if (!code || !name) throw new Error("Programme Code and Programme Name are required before saving a routing.");
+  const id = globalThis.crypto?.randomUUID?.() || `programme-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return { id, code, name } as SavedProgram;
+}
 
 function displayCity(value: string | undefined, cities: RoutingCity[]): string {
   if (!value) return "";
@@ -190,6 +212,27 @@ function programmeIdentity(programme: SavedProgram): string {
   });
 }
 
+/** Route identity deliberately excludes editable presentation metadata. */
+function sameCanonicalRoute(left: SavedProgram, right: SavedProgram): boolean {
+  const leftFingerprint = programmeRoutingFingerprint(left);
+  const rightFingerprint = programmeRoutingFingerprint(right);
+  return Boolean(leftFingerprint && rightFingerprint && leftFingerprint === rightFingerprint);
+}
+
+function programmeFromRoutingSnapshot(snapshot: ItineraryRoutingSnapshot): SavedProgram {
+  return {
+    id: snapshot.programmeId, code: snapshot.programmeCode, name: snapshot.programmeName,
+    nights: snapshot.nights, days: snapshot.daysCount,
+    duration_label: `${snapshot.nights} Nights / ${snapshot.daysCount} Days`,
+    routing_summary: snapshot.routingSummary, routing: snapshot.routing,
+    cities: unique([snapshot.startCity, snapshot.endCity, ...snapshot.routing.flatMap((row) => [row.from_city || "", row.destination_city || "", row.overnight_city || ""])]),
+    categories: [], departure_city: snapshot.startCity, ending_city: snapshot.endCity,
+    travel_modes: [], inclusions: [], exclusions: [],
+    source: snapshot.sourceType === "manual" ? "Manual" : "Quotation Builder",
+    status: "Active", created_at: snapshot.savedAt, updated_at: snapshot.savedAt,
+  };
+}
+
 function isDayZero(day: RoutingDay): boolean {
   return Boolean(day.is_day_zero || day.day === 0);
 }
@@ -234,6 +277,11 @@ export function customizedRoutingSaveErrors(
     previousCity = destinations.at(-1) || overnightCity || previousCity;
   }
 
+  /* Legacy cache duplicate checks intentionally disabled: IndexedDB is the
+     canonical local routing source and is checked immediately before save. */
+  return [...new Set(errors)];
+
+  /*
   const code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
   if (code) {
     const sameCode = programmes.find((programme) => programme.code.trim().toUpperCase() === code);
@@ -254,6 +302,7 @@ export function customizedRoutingSaveErrors(
       errors.push(`This Programme identity is already saved as ${sameName.code}; keep its canonical code or select the existing Programme.`);
     }
   }
+  */
   return [...new Set(errors)];
 }
 
@@ -292,31 +341,50 @@ export async function saveCustomizedRoutingToItineraryMaster(
   cities: RoutingCity[],
   actor: string,
   sourceQuotationId: string,
+  reusedProgramme?: SavedProgram,
 ): Promise<CustomizedRoutingSaveResult> {
   const before = getPrograms();
   const errors = customizedRoutingSaveErrors(draft, cities, before);
   if (errors.length) throw new Error(errors.join(" "));
 
+  const existingItineraries = await listItineraries();
+  const canonicalProgrammes = existingItineraries
+    .filter((item) => item.routingSnapshot && (Boolean(item.sourceQuotationId) || item.routingSnapshot.sourceType === "manual"))
+    .map((item) => programmeFromRoutingSnapshot(item.routingSnapshot!));
   let code = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
   if (!code) {
-    const sameName = before.find((programme) => normalized(programme.name) === normalized(draft.new_program_name || draft.program_name));
+    const sameName = canonicalProgrammes.find((programme) => normalized(programme.name) === normalized(draft.new_program_name || draft.program_name));
     if (sameName) {
       const sameNameCandidate = buildProgramme(draft, cities, actor, sameName.code);
-      if (programmeIdentity(sameName) === programmeIdentity(sameNameCandidate)) code = sameName.code;
+      if (sameCanonicalRoute(sameName, sameNameCandidate)) code = sameName.code;
     }
   }
   if (!code) {
-    code = nextProgramCode(before);
+    code = nextProgramCode([...before, ...canonicalProgrammes]);
   }
   const candidate = buildProgramme(draft, cities, actor, code);
-  const sameCode = before.find((programme) => programme.code.trim().toUpperCase() === code);
+  if (reusedProgramme) {
+    const current = before.find((item) => item.id === reusedProgramme.id && item.code.trim().toUpperCase() === code);
+    if (current && (current.status !== "Active" || normalized(current.name) !== normalized(candidate.name))) throw new Error("The selected Programme no longer matches. Refresh and confirm reuse again.");
+    candidate.id = current?.id || reusedProgramme.id;
+    candidate.code = current?.code || reusedProgramme.code;
+    candidate.name = current?.name || reusedProgramme.name;
+  }
+  const currentCanonicalProgrammes = reusedProgramme
+    ? canonicalProgrammes.filter((programme) => programme.id === reusedProgramme.id)
+    : canonicalProgrammes;
+  const sameCode = currentCanonicalProgrammes.find((programme) => programme.code.trim().toUpperCase() === code);
+  const sameName = currentCanonicalProgrammes.find((programme) => normalized(programme.name) === normalized(candidate.name));
   let programCreated = false;
   let programme: SavedProgram;
   if (sameCode) {
-    if (programmeIdentity(sameCode) !== programmeIdentity(candidate)) {
-      throw new Error(`Programme Code ${code} already belongs to “${sameCode.name}”. No existing Programme was changed.`);
+    if (reusedProgramme && sameCode.id !== reusedProgramme.id) throw new Error(`Programme Code ${code} is linked to a different historical Programme. No routing was changed.`);
+    if (!sameCanonicalRoute(sameCode, candidate)) {
+      throw new Error(`Active Programme conflict: code ${code} belongs to ${sameCode.name} with a different saved route. Choose a new unique code; the active Programme was preserved.`);
     }
     programme = sameCode;
+  } else if (sameName && !sameCanonicalRoute(sameName, candidate)) {
+    throw new Error(`Active Programme conflict: ${sameName.name} already exists as ${sameName.code} with a different saved route. Choose a distinct Programme Name and code; the active Programme was preserved.`);
   } else {
     // The legacy Programme collection is a large localStorage cache. Routing
     // saves are durable through the Itinerary Master snapshot below, so never
@@ -349,7 +417,6 @@ export async function saveCustomizedRoutingToItineraryMaster(
     sourceQuotationId,
     savedAt: new Date().toISOString(),
   };
-  const existingItineraries = await listItineraries();
   const existingItinerary = existingItineraries.find(
     (item) => item.sourceQuotationId === sourceQuotationId && item.programmeId === programme.id,
   ) || existingItineraries.find((item) => item.programmeId === programme.id);
@@ -442,23 +509,96 @@ export async function saveCustomizedRoutingToItineraryMaster(
   };
 }
 
+
+/**
+ * Prepare a cloud-first routing revision without modifying IndexedDB.
+ * The server owns optimistic concurrency and the immutable Programme identity.
+ * Historical quotation and brochure snapshots are never rewritten here.
+ */
+export function prepareManualRoutingCloudRevision(
+  draft: QuoteDraft,
+  cities: RoutingCity[],
+  actor: string,
+  existing: ItineraryRecord,
+): ItineraryRecord {
+  if (!existing.routingSnapshot || !existing.programmeId || !existing.programmeCode) {
+    throw new Error("The existing cloud Programme identity could not be verified.");
+  }
+  if (existing.cloudActive === false || existing.cloudDeletedAt) {
+    throw new Error("Inactive or deleted routings cannot be edited.");
+  }
+  const errors = customizedRoutingSaveErrors(draft, cities);
+  if (errors.length) throw new Error(errors.join(" "));
+  const requestedCode = (draft.new_program_code || draft.program_code || "").trim().toUpperCase();
+  if (requestedCode !== existing.programmeCode.trim().toUpperCase()) {
+    throw new Error("Programme Code cannot be changed while editing an existing routing.");
+  }
+  const programme = buildProgramme(draft, cities, actor, existing.programmeCode, "Manual");
+  programme.id = existing.programmeId;
+  programme.code = existing.programmeCode;
+  const routeFingerprint = programmeRoutingFingerprint(programme);
+  if (!routeFingerprint) throw new Error("The edited routing has no valid route identity.");
+  const snapshot: ItineraryRoutingSnapshot = {
+    programmeId: programme.id,
+    programmeName: programme.name,
+    programmeCode: programme.code,
+    startCity: programme.departure_city || "",
+    endCity: programme.ending_city || "",
+    nights: programme.nights,
+    daysCount: programme.days,
+    routingSummary: programme.routing_summary,
+    routingFingerprint: routeFingerprint,
+    routing: programme.routing,
+    sourceQuotationId: "",
+    sourceType: "manual",
+    savedAt: new Date().toISOString(),
+  };
+  const base = newItinerary(programme, actor);
+  return {
+    ...base,
+    id: existing.id,
+    title: programme.name,
+    code: programme.code,
+    programmeId: programme.id,
+    programmeName: programme.name,
+    programmeCode: programme.code,
+    nights: programme.nights,
+    daysCount: programme.days,
+    startCity: programme.departure_city || "",
+    endCity: programme.ending_city || "",
+    route: programme.routing_summary,
+    days: itineraryDays(programme),
+    routingFingerprint: routeFingerprint,
+    sourceQuotationId: "",
+    routingSnapshot: snapshot,
+    status: "Routing Saved",
+    cloudActive: true,
+    updatedBy: actor,
+    costingQuoteId: undefined,
+    brochureId: undefined,
+    brochureVersionId: undefined,
+    costingVersion: undefined,
+    pricingValidity: undefined,
+    pricingCoverage: undefined,
+  };
+}
+
 /** Save a direct Itinerary Master routing without creating a quotation. */
 export async function saveManualRoutingToItineraryMaster(
   draft: QuoteDraft,
   cities: RoutingCity[],
   actor: string,
   existingItineraryId?: string,
+  reusedProgramme?: SavedProgram,
 ): Promise<CustomizedRoutingSaveResult> {
   const programmes = getPrograms();
   const errors = customizedRoutingSaveErrors(draft, cities, programmes);
   if (errors.length) throw new Error(errors.join(" "));
   const code = (draft.new_program_code || draft.program_code || nextProgramCode(programmes)).trim().toUpperCase();
   const candidate = buildProgramme(draft, cities, actor, code, "Manual");
-  const sameCode = programmes.find((programme) => programme.code.trim().toUpperCase() === code);
-  if (sameCode && programmeIdentity(sameCode) !== programmeIdentity(candidate)) {
-    throw new Error(`Programme Code ${code} already belongs to â€œ${sameCode.name}â€. No existing Programme was changed.`);
-  }
-  const programme = sameCode || candidate;
+  const programme = reusedProgramme
+    ? { ...candidate, id: reusedProgramme.id, code: reusedProgramme.code, name: reusedProgramme.name }
+    : candidate;
   const fingerprint = programmeRoutingFingerprint(programme);
   if (!fingerprint) throw new Error("The manual routing has no stable route identity and cannot be saved.");
   const snapshot: ItineraryRoutingSnapshot = {
@@ -489,5 +629,5 @@ export async function saveManualRoutingToItineraryMaster(
   await saveItinerary(itinerary, { replaceRoutingSnapshot: Boolean(existing) });
   const verified = (await listItineraries()).find((item) => item.id === itinerary.id);
   if (!verified || verified.routingFingerprint !== fingerprint || verified.routingSnapshot?.sourceType !== "manual") throw new Error("Itinerary Master write could not be verified after saving. No success was reported.");
-  return { program: programme, itinerary: verified, programCreated: !sameCode, itineraryCreated: !existing, draft: { ...draft, program_id: programme.id, program_code: programme.code, program_name: programme.name, new_program_code: programme.code, new_program_name: programme.name, customized_routing_saved: true, customized_routing_itinerary_id: verified.id } };
+  return { program: programme, itinerary: verified, programCreated: !existing, itineraryCreated: !existing, draft: { ...draft, program_id: programme.id, program_code: programme.code, program_name: programme.name, new_program_code: programme.code, new_program_name: programme.name, customized_routing_saved: true, customized_routing_itinerary_id: verified.id } };
 }

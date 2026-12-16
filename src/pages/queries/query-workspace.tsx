@@ -11,14 +11,17 @@ import {
   Mail,
   MessageCircle,
   Phone,
+  Pencil,
   Plus,
   Printer,
   Sparkles,
+  Trash2,
   UserRoundCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { NewTaskDialog, ReassignQuery, useActor } from "@/components/crm/assign";
+import { QueryEditDialog } from "@/components/crm/query-edit-dialog";
 import { QuoteViewerDialog } from "@/components/QuoteViewerDialog";
 import { inr, paxRangeLabel } from "@/components/crm/ui";
 import { Badge } from "@/components/ui/badge";
@@ -41,6 +44,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { isSalesRole, useAccessibleQueries, useAccessProfile } from "@/lib/crm/access";
 import { durationLabel, queryClock } from "@/lib/crm/insights";
 import {
@@ -64,7 +77,7 @@ import {
 import { LIFECYCLE, STAGES, type CrmEventType, type Stage } from "@/lib/crm/types";
 import { usePrograms } from "@/lib/wizard/agents-store";
 import { quoteToRevisionDraft, type SavedQuote } from "@/lib/quotes-store";
-import { refreshCrmQuery } from "@/lib/crm/crm-remote";
+import { refreshCrmQuery, softDeleteCrmQueryNow } from "@/lib/crm/crm-remote";
 import { upsertDraft, useDrafts } from "@/lib/drafts-store";
 import { writeDraft } from "@/lib/wizard/store";
 
@@ -135,6 +148,9 @@ export default function QueryWorkspace() {
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [versionsError, setVersionsError] = useState<string | null>(null);
   const [viewingQuote, setViewingQuote] = useState<SavedQuote | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const refreshVersions = useCallback(() => {
     const target = existingQuery?.id || query?.id || id;
     if (!target) return;
@@ -200,6 +216,13 @@ export default function QueryWorkspace() {
     (access.role === "Sales Manager" &&
       queryOwnerEmployee?.department === "Sales" &&
       queryOwnerEmployee.unit === access.unit);
+  const canEditQuery = Boolean(
+    access.role === "Super Admin" ||
+      (access.employee &&
+        [query?.owner, query?.created_by].some(
+          (value) => value === access.employee?.id || value === access.employee?.name,
+        )),
+  );
   if (!query && crmHydrationStatus === "loading")
     return (
       <div className="p-8">
@@ -229,6 +252,20 @@ export default function QueryWorkspace() {
         </Card>
       </div>
     );
+
+  const confirmDelete = async () => {
+    setDeleteBusy(true);
+    try {
+      await softDeleteCrmQueryNow(query.id);
+      toast.success(`${query.query_id} was moved out of active Query views.`);
+      navigate({ to: "/queries/query-tracker" });
+    } catch (error) {
+      console.error("[crm] query soft delete failed", error);
+      toast.error("The Query could not be deleted. Only a linked Super Admin may delete it.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   const submitActivity = () => {
     if (!activityNote.trim()) return toast.error("Add an outcome or note.");
@@ -482,6 +519,26 @@ export default function QueryWorkspace() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {canEditQuery && access.employee && (
+                <Button
+                  variant="outline"
+                  className="border-white/40 bg-transparent text-white"
+                  onClick={() => setEditing(true)}
+                >
+                  <Pencil className="mr-2 h-4 w-4" />
+                  Edit Query
+                </Button>
+              )}
+              {access.role === "Super Admin" && (
+                <Button
+                  variant="outline"
+                  className="border-white/40 bg-transparent text-white"
+                  onClick={() => setDeleteOpen(true)}
+                >
+                  <Trash2 className="mr-2 h-4 w-4" />
+                  Delete Query
+                </Button>
+              )}
               {ownsQuery && (
                 <Button className="bg-white text-teal-800" onClick={() => setActivityOpen(true)}>
                   <Plus className="mr-2 h-4 w-4" />
@@ -517,6 +574,42 @@ export default function QueryWorkspace() {
             </div>
           </div>
         </div>
+
+        {access.employee && (
+          <QueryEditDialog
+            query={query}
+            open={editing}
+            onOpenChange={setEditing}
+            actor={access.employee.id}
+          />
+        )}
+        <AlertDialog
+          open={deleteOpen}
+          onOpenChange={(open) => !deleteBusy && setDeleteOpen(open)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete Query?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {query.query_id} will be soft-deleted and removed from active views. Quotations,
+                tasks, and activity history are retained.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleteBusy}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deleteBusy}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void confirmDelete();
+                }}
+              >
+                {deleteBusy ? "Deleting…" : "Delete Query"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <div className="grid gap-3 rounded-xl border bg-white p-4 md:grid-cols-5">
           <Fact label="Travellers">{paxRangeLabel(query)}</Fact>

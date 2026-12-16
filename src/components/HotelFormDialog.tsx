@@ -84,6 +84,10 @@ const BROCHURE_PRICE_BASIS_CHOICES: Record<
 const emptyBrochureRate = (): BrochureRateForm => ({
   id: crypto.randomUUID(),
   rate_basis: "per_night",
+  // New periods require an explicit business label. Existing records without one
+  // stay distinguishable as legacy/unverified until an employee confirms them.
+  season_category: "custom",
+  custom_season_name: "",
   pricing_basis: { ...UNVERIFIED_BROCHURE_RATE_PRICING_BASIS },
   validity_from: "",
   validity_to: "",
@@ -200,6 +204,11 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
     )) {
       return toast.error("Complete both validity dates and all five non-negative Brochure amounts for each period.");
     }
+    if (activeBrochureRates.some((rate) =>
+      rate.season_category === "custom" && !rate.custom_season_name?.trim(),
+    )) {
+      return toast.error("Enter a custom Season / Rate Category name, or select Summer, Winter, or Wildlife.");
+    }
     const brochurePeriodError = validateBrochureHotelRatePeriods(activeBrochureRates);
     if (brochurePeriodError) return toast.error(brochurePeriodError);
 
@@ -231,6 +240,8 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
           pricing_basis: rate.pricing_basis,
           validity_from: rate.validity_from,
           validity_to: rate.validity_to,
+          season_category: rate.season_category,
+          custom_season_name: rate.custom_season_name?.trim() || undefined,
           single: Number(rate.single),
           double: Number(rate.double),
           triple: Number(rate.triple),
@@ -430,6 +441,57 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                     </p>
                   )}
                 </div>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <Label className="text-xs">Season / Rate Category</Label>
+                    <Select
+                      value={rate.season_category || "legacy"}
+                      onValueChange={(value) =>
+                        updateBrochureRates((rates) =>
+                          rates.map((item) =>
+                            item.id === rate.id
+                              ? {
+                                  ...item,
+                                  season_category:
+                                    value === "legacy"
+                                      ? undefined
+                                      : (value as "summer" | "winter" | "wildlife" | "custom"),
+                                  ...(value === "custom" ? {} : { custom_season_name: undefined }),
+                                }
+                              : item,
+                          ),
+                        )
+                      }
+                    >
+                      <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="legacy">Unknown / legacy — unverified</SelectItem>
+                        <SelectItem value="summer">Summer Season</SelectItem>
+                        <SelectItem value="winter">Winter Season</SelectItem>
+                        <SelectItem value="wildlife">Wildlife Season</SelectItem>
+                        <SelectItem value="custom">Other / Custom Season</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {rate.season_category === "custom" && (
+                    <div>
+                      <Label className="text-xs">Custom season name</Label>
+                      <Input
+                        className="mt-1 h-9"
+                        value={rate.custom_season_name || ""}
+                        placeholder="Contract-specific label"
+                        onChange={(event) => updateBrochureRates((rates) => rates.map((item) =>
+                          item.id === rate.id ? { ...item, custom_season_name: event.target.value } : item,
+                        ))}
+                      />
+                    </div>
+                  )}
+                </div>
+                {!rate.season_category && (
+                  <p className="text-xs text-amber-700">
+                    Legacy rate: season is unknown. It is retained, but automatic Brochure costing will require confirmation.
+                  </p>
+                )}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {([[
                     "validity_from",

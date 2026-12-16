@@ -1,5 +1,6 @@
 import type { DB, DestinationTour } from "@/lib/mock-store";
 import type { QuoteDraft, RoutingDay } from "./types";
+import { findTourByCode, tourCodeOf } from "@/lib/tour-master";
 
 export interface LandDayContext {
   day: number;
@@ -8,6 +9,7 @@ export interface LandDayContext {
   destinationCityIds: string[];
   tourIds: string[];
   tourTitles: string[];
+  tourCodes: string[];
   selectedTours: DestinationTour[];
   hasExplicitTourSelection: boolean;
 }
@@ -39,9 +41,11 @@ function destinationCityIdsFor(value: string, db: DB) {
 export function landDayContext(_draft: QuoteDraft, routingDay: RoutingDay, db: DB): LandDayContext {
   const selectedTitleMap = routingDay.tours_selected_by_city ?? {};
   const selectedIdMap = routingDay.tour_ids_by_city ?? {};
+  const selectedCodeMap = routingDay.tour_codes_by_city ?? {};
   const selectionCityKeys = unique([
     ...Object.keys(selectedTitleMap),
     ...Object.keys(selectedIdMap),
+    ...Object.keys(selectedCodeMap),
     ...Object.keys(routingDay.tour_titles_by_city ?? {}),
   ]);
   const routeCityValues = [
@@ -72,6 +76,7 @@ export function landDayContext(_draft: QuoteDraft, routingDay: RoutingDay, db: D
   ]);
 
   const selectedIds = unique(Object.values(selectedIdMap).flat().filter(Boolean));
+  const selectedCodes = unique(Object.values(selectedCodeMap).flat().filter(Boolean));
   const selectedTitlesByCity = selectionCityKeys.flatMap((cityKey) => {
     const titles = selectedTitleMap[cityKey] ?? [];
     const legacyTitle = routingDay.tour_titles_by_city?.[cityKey];
@@ -88,6 +93,10 @@ export function landDayContext(_draft: QuoteDraft, routingDay: RoutingDay, db: D
   }
 
   const selectedToursById = db.destination_tours.filter((tour) => selectedIds.includes(tour.id));
+  const selectedToursByCode = selectedCodes.flatMap((code) => {
+    const tour = findTourByCode(db.destination_tours, code);
+    return tour ? [tour] : [];
+  });
   const selectedToursByTitle = selectedTitlesByCity.flatMap(({ cityKey, title }) => {
     const mappedCityIds = destinationCityIdsFor(cityKey, db);
     const cityScope = mappedCityIds.length > 0 ? mappedCityIds : destinationCityIds;
@@ -95,13 +104,14 @@ export function landDayContext(_draft: QuoteDraft, routingDay: RoutingDay, db: D
       (tour) => cityScope.includes(tour.city_id) && normalized(tour.title) === normalized(title),
     );
   });
-  const selectedTours = unique([...selectedToursById, ...selectedToursByTitle]);
+  const selectedTours = unique([...selectedToursById, ...selectedToursByCode, ...selectedToursByTitle]);
   const tourTitles = unique([
     ...selectedTitlesByCity.map(({ title }) => title),
     ...selectedTours.map((tour) => tour.title),
   ]);
   const hasExplicitTourSelection =
     routingDay.tour_ids_by_city !== undefined ||
+    routingDay.tour_codes_by_city !== undefined ||
     routingDay.tours_selected_by_city !== undefined ||
     routingDay.tour_titles_by_city !== undefined ||
     routingDay.tour_title !== undefined;
@@ -112,6 +122,7 @@ export function landDayContext(_draft: QuoteDraft, routingDay: RoutingDay, db: D
     cityNames,
     destinationCityIds,
     tourIds: selectedTours.map((tour) => tour.id),
+    tourCodes: selectedTours.map(tourCodeOf),
     tourTitles,
     selectedTours,
     hasExplicitTourSelection,

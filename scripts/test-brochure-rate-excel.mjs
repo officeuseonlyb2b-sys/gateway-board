@@ -61,7 +61,7 @@ try {
   assert.deepEqual(headers.slice(0, expectedSupplierHeaders.length), expectedSupplierHeaders, "All original supplier columns remain first and in the same order.");
   assert.equal(headers[expectedSupplierHeaders.length], "Hotel ID", "Stable Hotel ID is appended after the existing supplier columns.");
   assert.equal(headers[expectedSupplierHeaders.length + 1], "Room Category ID");
-  assert.equal(headers.filter((header) => header.includes("Brochure Period")).length, 7 * 13, "Period column groups grow to the configured count without a fixed limit.");
+  assert.equal(headers.filter((header) => header.includes("Brochure Period")).length, 7 * 15, "Period column groups grow to the configured count without a fixed limit.");
   const hotelIdColumn = headers.indexOf("Hotel ID");
   const firstRateColumn = headers.indexOf("Brochure Period 1 - Brochure SGL");
   const exportedSupplierRows = matrix.slice(1).filter((row) => row[hotelIdColumn] === hotel.id);
@@ -70,11 +70,13 @@ try {
 
   const editedMatrix = matrix.map((row) => [...row]);
   const doubleColumn = headers.indexOf("Brochure Period 1 - Brochure DBL");
+  const seasonCategoryColumn = headers.indexOf("Brochure Period 1 - Brochure Season / Rate Category");
   for (const row of editedMatrix.slice(1)) {
     if (row[hotelIdColumn] === hotel.id) {
       row[hotelIdColumn] = "stale-hotel-id-from-prior-master";
       row[firstRateColumn] = 4125;
       row[doubleColumn] = "";
+      row[seasonCategoryColumn] = "Winter";
     }
   }
   const makeFile = (grid, name = "roundtrip-hotel-rates.xlsx") => {
@@ -97,6 +99,7 @@ try {
   assert.equal(saved.single, 4125, "The edited value is persisted once for the canonical Hotel ID and validity period.");
   assert.equal(saved.double, 6000, "Blank workbook cells do not clear saved fields.");
   assert.equal(saved.child, 900);
+  assert.equal(saved.season_category, "winter", "The confirmed season/category survives Excel import.");
 
   const hotelFormRates = brochureRateFormFromHotel(hotel.id);
   const formPeriod = hotelFormRates.find((rate) => rate.validity_from === "2026-01-01");
@@ -109,8 +112,14 @@ try {
     { key: "A", label: "3 Star", category: "3 Star", selections: [{ city_id: city.id, hotel_id: hotel.id, room_id: firstRoom.id }] },
     getBrochureHotelRates(hotel.id),
   );
-  assert.equal(costing.status, "covered", "Brochure-only Step 8 rate resolution reads the imported Hotel Master period.");
-  assert.equal(costing.rate.single, 4125, "Brochure costing receives the saved value without supplier-rate mutation.");
+  assert.equal(costing.status, "covered", "A confirmed season/category is eligible for Brochure costing.");
+  assert.equal(costing.rate.single, 4125, "The confirmed record retains its saved value without supplier-rate mutation.");
+  const confirmedCosting = brochureRateResolutionForOption(
+    { has_dates: false, brochure_validity_from: "2026-04-01", brochure_validity_till: "2026-04-03", routing: [], start_date: "", nights: 2 },
+    { key: "A", label: "3 Star", category: "3 Star", selections: [{ city_id: city.id, hotel_id: hotel.id, room_id: firstRoom.id }] },
+    getBrochureHotelRates(hotel.id),
+  );
+  assert.equal(confirmedCosting.status, "covered", "A confirmed seasonal period remains eligible for Brochure costing.");
   assert.equal(db.get().rate_plans.find((plan) => plan.room_category_id === firstRoom.id).single_rate, 2500, "Supplier SGL remains unchanged.");
 
   const conflictingMatrix = editedMatrix.map((row) => [...row]);

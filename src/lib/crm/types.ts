@@ -411,6 +411,9 @@ export interface CrmQuery {
   last_quotation_sent_by?: string;
   last_followup_by?: string;
   last_status_changed_by?: string;
+  /** Set only by the database soft-delete workflow; deleted records are never shown in active CRM views. */
+  deleted_at?: string;
+  deleted_by?: string;
 
   // Source-tracker fields retained during the FY 26-27 Excel migration.
   // These remain optional so newly created Queries and older cloud records

@@ -70,6 +70,32 @@ globalThis.indexedDB = {
 
 const vite = await createServer({ server: { middlewareMode: true }, appType: "custom" });
 try {
+  const { activeDestinationRoutingCities } = await vite.ssrLoadModule("/src/lib/active-routing-cities.ts");
+  const routingCityOptions = activeDestinationRoutingCities(
+    [
+      { id: "legacy-hii", name: "hii" },
+      { id: "historical-dabra", name: "Dabra" },
+      { id: "active-gwalior", name: "Gwalior" },
+      { id: "active-dfghj", name: "dfghj" },
+      { id: "active-rewa", name: "Rewa" },
+      { id: "duplicate-gwalior", name: "GWALIOR" },
+    ],
+    [{ id: "dest-gwalior", name: "gwalior" }, { id: "dest-dfghj", name: "DFGHJ", retired_at: "2026-12-07T00:00:00Z" }],
+  );
+  assert.deepEqual(routingCityOptions.map((city) => city.name), ["Gwalior"],
+    "Routing pickers match the sidebar: exclude retired and legacy-only cities and de-duplicate active names.");
+  assert.deepEqual(routingCityOptions.map((city) => city.id), ["active-gwalior"],
+    "Filtering preserves original active City IDs used by saved routing snapshots.");
+  assert.deepEqual(activeDestinationRoutingCities(
+    [{ id: "current", name: "Rewa" }, { id: "former", name: "dfghj" }],
+    [{ id: "live", name: "Rewa" }, { id: "old", name: "dfghj", retired_at: "2026-12-07T00:00:00Z" }],
+  ).map((city) => city.name), ["Rewa"],
+    "Retired destinations cannot return to routing selectors through stale cloud city caches.");
+  assert.deepEqual(activeDestinationRoutingCities([{ id: "old", name: "hii" }], []), [],
+    "An unavailable active Destination Master must not silently show the legacy city list.");
+  const costingLink = await vite.ssrLoadModule("/src/lib/itinerary-from-costing.ts");
+  const costingUpload = await vite.ssrLoadModule("/src/lib/itinerary-costing-upload.ts");
+  const costingPdf = await vite.ssrLoadModule("/src/lib/itinerary-costing-pdf.ts");
   const store = await vite.ssrLoadModule("/src/lib/itineraries-store.ts");
   const importer = await vite.ssrLoadModule("/src/lib/itinerary-import.ts");
   const { emptyDraft } = await vite.ssrLoadModule("/src/lib/wizard/types.ts");
@@ -100,6 +126,214 @@ try {
   assert.equal(hydrated.days[2].overnightCity, "Madai");
   assert.deepEqual(hydrated.inclusions, ["Road transfers"], "Available Programme inclusions are prefilled as a default.");
   assert.deepEqual(hydrated.exclusions, ["Airfare"], "Available Programme exclusions are prefilled as a default.");
+  const completedCosting = {
+    id: "saved-costing-1", status: "Generated", costing_complete: true,
+    version: 1, quote_number: "QT-TEST-1", saved_at: "2026-12-07T00:00:00Z",
+    tour_title: "Wilderness Getaway from Bhopal", total_nights: 4,
+    itinerary: [{ day_number: 1, hotel_name: "Test Lodge", hotel_category: "Deluxe", meal_plan: "CP" }],
+    inclusions: { accommodation_nights: 4, breakfast_count: 4, lunch_count: 0, dinner_count: 0, travels_included: false, guide_included: false },
+    addons: { travels: [], guide: [], entrances: [], activities: [], miscellaneous: [] },
+    draft_snapshot: {
+      query_type: "B2B", program_id: "CANONICAL-EXBHP03", program_code: "EXBHP03",
+      program_name: "Wilderness Getaway from Bhopal", nights: 4,
+      tour_start_city: "Bhopal", tour_end_city: "Bhopal",
+      inclusions: ["Park visit"], exclusions: ["Personal expenses"],
+      hotel_options: [{ key: "A", inclusions: ["Breakfast"], exclusions: [] }], recommended_option: "A",
+      routing: Array.from({ length: 5 }, (_, index) => ({
+        day: index + 1, city_id: index < 4 ? "bhopal-id" : "",
+        from_city: "Bhopal", to_city: ["Bhimbetka", "Sanchi", "Madai", "Pachmarhi", "Bhopal"][index],
+        program: "Day " + (index + 1) + " description", overnight: index < 4,
+      })),
+    },
+  };
+  const fullExport = {
+    kind: costingUpload.ITINERARY_COSTING_UPLOAD_KIND,
+    schemaVersion: 1,
+    quote: completedCosting,
+  };
+  const jsonBytes = new TextEncoder().encode(JSON.stringify(fullExport));
+  const importedJson = costingUpload.parseCompletedCostingUpload(jsonBytes.buffer, "CRM_Completed_Costing.json", []);
+  assert.equal(importedJson.quote.id, completedCosting.id, "Full costing export uploads without saved browser cache.");
+  assert.equal(importedJson.source, "Full costing JSON");
+
+  const embeddedData = JSON.stringify(fullExport);
+  const chunkSize = 16000;
+  const chunks = Array.from({ length: Math.ceil(embeddedData.length / chunkSize) },
+    (_, index) => embeddedData.slice(index * chunkSize, (index + 1) * chunkSize));
+  const embeddedCostingWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(embeddedCostingWorkbook, XLSX.utils.aoa_to_sheet([
+    ["Quote No: QT-TEST-1"], ["Tour: Wilderness Getaway from Bhopal"],
+    ["Duration: 4 Nights / 5 Days"],
+  ]), "Cost Sheet");
+  XLSX.utils.book_append_sheet(embeddedCostingWorkbook, XLSX.utils.aoa_to_sheet([
+    ["CRM Completed Costing", costingUpload.ITINERARY_COSTING_UPLOAD_KIND],
+    ["Schema Version", 1], ["Quote ID", completedCosting.id], ["Chunk", "JSON Data"],
+    ...chunks.map((chunk, index) => [index + 1, chunk]),
+  ]), "Itinerary Builder Data");
+  const embeddedCostingWorkbookBytes = XLSX.write(embeddedCostingWorkbook, { type: "array", bookType: "xlsx" });
+  const importedExcel = costingUpload.parseCompletedCostingUpload(embeddedCostingWorkbookBytes, "Quote.xlsx", []);
+  assert.equal(importedExcel.quote.id, completedCosting.id, "CRM Excel embedded source imports without browser cache.");
+  assert.equal(importedExcel.source, "Embedded CRM costing Excel");
+
+  const oldWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(oldWorkbook, XLSX.utils.aoa_to_sheet([
+    ["Quote No: QT-TEST-1"], ["Tour: Wilderness Getaway from Bhopal"],
+    ["Duration: 4 Nights / 5 Days"],
+  ]), "Cost Sheet");
+  const oldExcelBytes = XLSX.write(oldWorkbook, { type: "array", bookType: "xlsx" });
+  assert.equal(costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", [completedCosting]).quote.id,
+    completedCosting.id, "Old CRM Excel resolves only to exact stored costing.");
+  assert.throws(() => costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", []),
+    /matching completed costing is not available/i, "Old Excel cannot invent missing narrative if source snapshot absent.");
+  assert.throws(() => costingUpload.parseCompletedCostingUpload(oldExcelBytes, "old.xlsx", [completedCosting, { ...completedCosting, id: "duplicate" }]),
+    /More than one completed costing/i, "Ambiguous saved quotes cannot be silently linked.");
+  const preparedCosting = costingLink.itineraryFromCompletedCosting(
+    { ...store.newItinerary(), overview: "Written by editor", banner: { assetKey: "banner-key", name: "banner.webp", type: "image/webp", size: 3 } },
+    completedCosting,
+    [{ id: "bhopal-id", name: "Bhopal" }],
+  );
+  assert.equal(costingLink.isCompletedItineraryCosting(completedCosting), true);
+  assert.equal(preparedCosting.costingQuoteId, "saved-costing-1");
+  assert.equal(preparedCosting.days.length, 5);
+  assert.equal(preparedCosting.days[0].description, "Day 1 description");
+  assert.match(preparedCosting.days[0].hotelNotes, /Test Lodge/);
+  assert.ok(preparedCosting.inclusions.includes("Park visit"));
+  assert.ok(preparedCosting.exclusions.includes("Personal expenses"));
+  assert.equal(preparedCosting.overview, "Written by editor");
+  assert.equal(preparedCosting.banner.assetKey, "banner-key");
+  assert.equal(preparedCosting.brochureVersionId, undefined, "B2B costings do not impersonate brochure pricing versions.");
+  assert.equal(costingLink.isPortalBrochureCostingLink(preparedCosting, completedCosting, undefined), false,
+    "B2B/B2C costing cannot be published to the Portal.");
+  const fakeVersion = { id: "brochure-version-1", source_quote_id: completedCosting.id, programme_id: "CANONICAL-EXBHP03", route_fingerprint: "route-v1-sample" };
+  assert.equal(costingLink.isPortalBrochureCostingLink(
+    { ...preparedCosting, brochureVersionId: fakeVersion.id, programmeId: fakeVersion.programme_id, routingFingerprint: fakeVersion.route_fingerprint },
+    completedCosting, fakeVersion,
+  ), false, "Adding a brochure version identifier cannot turn B2B/B2C costing into a publishable brochure.");
+  const realBrochureQuote = { ...completedCosting, draft_snapshot: { ...completedCosting.draft_snapshot, query_type: "Brochure" },
+    brochure_source: { programme_id: "CANONICAL-EXBHP03" } };
+  assert.equal(costingLink.isPortalBrochureCostingLink(
+    { ...preparedCosting, brochureVersionId: fakeVersion.id, programmeId: fakeVersion.programme_id, routingFingerprint: fakeVersion.route_fingerprint },
+    realBrochureQuote, fakeVersion,
+  ), true, "Only a matched finalized Brochure costing is portal-eligible.");
+
+  assert.equal(preparedCosting.programmeId, "", "Unmatched route must not inherit an unverified canonical Programme.");
+  assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, costing_complete: false }), false);
+  assert.equal(costingLink.isCompletedItineraryCosting({ ...completedCosting, status: "Void" }), false);
+  const relinked = costingLink.itineraryFromCompletedCosting(
+    { ...preparedCosting, overview: "Keep this overview", fieldSources: { ...preparedCosting.fieldSources, inclusions: "Manual" }, inclusions: ["Custom inclusion"] },
+    completedCosting,
+    [{ id: "bhopal-id", name: "Bhopal" }],
+  );
+  assert.deepEqual(relinked.inclusions, ["Custom inclusion"], "Manual edits are not overwritten when relinking a costing.");
+  assert.equal(relinked.overview, "Keep this overview");
+  const pdfFragments = [
+    { page: 1, x: 29, y: 47, text: "Final Quotation Review" },
+    { page: 1, x: 33, y: 110, text: "1. Trip Information" },
+    { page: 1, x: 163, y: 147, text: "QRY-TEST-PDF" },
+    { page: 1, x: 295, y: 147, text: "Indore" },
+    { page: 1, x: 560, y: 147, text: "4 Nights / 5 Days" },
+    { page: 1, x: 692, y: 147, text: "1–40 Pax · FIT" },
+    { page: 1, x: 31, y: 167, text: "Routing: Ujjain → Omkareshwar → Mandu → Indore · Tour type: FIT" },
+    { page: 1, x: 796, y: 47, text: "Draft" },
+    { page: 1, x: 260, y: 82, text: "Brochure Rates" },
+    ...["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"].map((date,i)=>
+      ({ page: 1, x: 50, y: 336 + i * 34, text: date })),
+    ...["Ujjain", "Omkareshwar", "Mandu", "Indore"].flatMap((city,i)=>[
+      {page:3,x:33,y:65+i*60,text:"Day "+(i+1)},
+      {page:3,x:33,y:88+i*60,text:city},
+      {page:3,x:260,y:74+i*60,text:"Brochure Rate Not Configured"},
+    ]),
+    ...["Indore → Ujjain", "Ujjain → Omkareshwar", "Omkareshwar → Mandu", "Mandu → Indore", "Indore"].flatMap((route,i)=>[
+      { page: 4, x: 33, y: 72 + i * 35, text: "Day " + (i + 1) },
+      { page: 4, x: 33, y: 93 + i * 35, text: route },
+      { page: 4, x: 158, y: 82 + i * 35, text: i < 4 ? "CP" : "No Overnight Plan" },
+    ]),
+    { page: 4, x: 67, y: 427, text: "Inclusions" },
+    { page: 4, x: 64, y: 478, text: "Accommodation for a total of 4 nights" },
+    { page: 4, x: 455, y: 478, text: "Accommodation other than inclusions is excluded" },
+    { page: 4, x: 455, y: 517, text: "Airfare and personal expenses" },
+    { page: 5, x: 64, y: 25, text: "All included meals on fixed-menu basis." },
+    { page: 5, x: 455, y: 25, text: "Airfare and train fare." },
+    { page: 6, x: 64, y: 213, text: "Currency & Pricing: All rates are quoted in INR." },
+    { page: 7, x: 74, y: 98, text: "Brochure published travel validity missing or invalid." },
+  ];
+  const landReader = await vite.ssrLoadModule("/src/lib/pdf-land-service-mapping.ts");
+  const tourEnrichment = await vite.ssrLoadModule("/src/lib/pdf-tour-master-enrichment.ts");
+  const src = (x,y,text) => ({page:1,x,y,text});
+  const sampleLand = [
+    ...[336,367.5,411,443.4,472.5].map((y,i)=>src(50,y,"2026-12-0"+(i+1))),
+    ...[
+      [328.7,"Indore →"],[341.2,"Ujjain"],[354.9,"Ujjain →"],[367.5,"Omkareshw"],[378.7,"ar"],
+      [393.7,"Omkareshw"],[405,"ar →"],[416.2,"Maheshwar"],[427.5,"→ Mandu"],
+      [443.4,"Mandu →"],[456,"Indore"],[472.5,"Indore"],
+    ].map(([y,text])=>src(103,y,text)),
+    ...[
+      [336,"Ujjain"],[356.2,"Omkar"],[367.5,"eshwa"],[378.7,"r"],
+      [396,"Mahes"],[407.2,"hwar"],[426,"Mandu"],[442.5,"Indore"],[457.5,"Mandu"],[472.5,"Indore"]
+    ].map(([y,text])=>src(152,y,text)),
+    ...[
+      [336,"FDCT + Aarti"],[367.5,"FDCT + Aarti"],[402,"HDCT"],[426,"PM HDCT"],
+      [442.5,"Night Sarafa"],[457.5,"AM HDCT"],[472.5,"AM HDCT"],
+    ].map(([y,text])=>src(183,y,text)),
+  ];
+  const mappedLand = landReader.readLandServiceDays(sampleLand,5);
+  assert.equal(mappedLand.length,5,"5 land-service day groups must survive wrapped route cities.");
+  assert.deepEqual(mappedLand.map((day)=>day.services.length),[1,1,2,2,1],
+    "Day 3 and 4 each keep their two city-specific tour titles.");
+  assert.deepEqual(mappedLand[2].services.map((tour)=>tour.city+" — "+tour.title),
+    ["Maheshwar — HDCT","Mandu — PM HDCT"]);
+  assert.deepEqual(mappedLand[3].services.map((tour)=>tour.city+" — "+tour.title),
+    ["Mandu — AM HDCT","Indore — Night Sarafa"]);
+  assert.match(mappedLand[2].route,/Omkareshwar.*Maheshwar.*Mandu/,
+    "Land-route order, not incorrect Meals routing, remains authoritative.");
+  const enriched = tourEnrichment.enrichPdfItineraryFromTourMaster([
+    {day:3,title:"Maheshwar — HDCT + Mandu — PM HDCT",route:mappedLand[2].route,
+      cities:["Omkareshwar","Maheshwar","Mandu"],overnightCity:"Mandu",meals:"CP",
+      description:"",sightseeing:"",activities:"",hotelNotes:"",
+      tourSelections:mappedLand[2].services},
+  ],[{id:"ma",name:"Maheshwar"},{id:"md",name:"Mandu"},{id:"old",name:"Old",retired_at:"today"}],
+  [{id:"t1",city_id:"ma",title:"HDCT",description:"Verified Maheshwar Tour Master text"},
+   {id:"t2",city_id:"md",title:"PM HDCT",description:"Verified Mandu Tour Master text",archived_at:"2026-12-01"}]);
+  assert.equal(enriched.matched,1);
+  assert.equal(enriched.unavailable.length,1);
+  assert.match(enriched.days[0].description,/Verified Maheshwar Tour Master text/);
+  assert.doesNotMatch(enriched.days[0].description,/Verified Mandu Tour Master text/,
+    "Archived tour descriptions are never imported.");
+  const pdfDraft = costingPdf.parseBrochureCostingPdfFragments(pdfFragments, "CRM-quotation.pdf");
+  assert.equal(pdfDraft.data.days.length, 5, "PDF review auto-populates five day rows.");
+  assert.equal(pdfDraft.data.nights, 4);
+  assert.equal(pdfDraft.data.title, "Indore");
+  assert.equal(pdfDraft.data.days[0].route, "Indore → Ujjain");
+  assert.ok(pdfDraft.data.inclusions.some((text) => text.includes("Accommodation for a total of 4 nights")));
+  assert.ok(pdfDraft.data.exclusions.some((text) => text.includes("Airfare")));
+  assert.ok(pdfDraft.data.notes.some((text) => text.includes("Currency & Pricing")));
+  assert.equal(pdfDraft.data.brochureVersionId, undefined, "PDF never supplies a pricing snapshot.");
+  assert.equal(pdfDraft.data.programmeId, undefined, "PDF never impersonates a verified Programme ID.");
+  assert.equal(pdfDraft.data.code, "", "Code missing from PDF must be manually entered.");
+  assert.ok(pdfDraft.warnings.some((text) => text.includes("Draft")));
+  assert.ok(pdfDraft.warnings.some((text) => text.includes("validity")));
+  assert.throws(() => costingPdf.parseBrochureCostingPdfFragments([{page: 1, x: 1, y: 1, text: "Generic random PDF"}], "misc.pdf"), /not a recognized CRM costing/i);
+  const loginPageSource = await fs.readFile(new URL("../src/routes/login.tsx", import.meta.url), "utf8");
+  const layoutSource = await fs.readFile(new URL("../src/routes/_authenticated/route.tsx", import.meta.url), "utf8");
+  const sidebarSource = await fs.readFile(new URL("../src/components/AppSidebar.tsx", import.meta.url), "utf8");
+  assert.match(layoutSource, /<AppSidebar\s*\/>/, "Original CRM sidebar must remain.");
+  assert.match(layoutSource, /<TopBar\s*\/>/, "Original CRM top bar must remain.");
+  assert.match(layoutSource, /auth\.ready\(\)/, "Authenticated route guard remains.");
+  assert.doesNotMatch(layoutSource, /isLocalItineraryPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH|LOCAL TEST MODE/, "Temporary test shell must be removed.");
+  assert.doesNotMatch(loginPageSource, /isLocalItineraryPdfTest|LOCAL_ITINERARY_PDF_TEST_PATH/, "Original CRM login must not redirect to test shell.");
+  assert.match(sidebarSource, /label: "Destinations & Tours"/, "Destination & Tours remains.");
+  assert.match(sidebarSource, /label: "Itinerary Builder"/, "Itinerary Builder remains inside CRM.");
+  const builderSource = await fs.readFile(new URL("../src/routes/_authenticated/brochures/itineraries.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(builderSource, /localPdfTest|isLocalItineraryPdfTest/, "PDF Builder must use normal CRM auth and data.");
+  assert.match(builderSource, /Upload PDF & Auto-fill/, "Upload lives inside existing Builder.");
+  assert.match(builderSource, /setRecord\(populated\)/, "PDF auto-fills Builder.");
+  assert.match(builderSource, /setPdfImportSummary\(parsed\)/, "PDF warnings stay in Builder.");
+  assert.match(builderSource, /enrichPdfItineraryFromTourMaster/, "City-specific active Master descriptions enrich days.");
+  assert.doesNotMatch(builderSource, /pdfPreview|applyPdfCostingPreview/, "No separate PDF modal.");
+  assert.match(builderSource, /routingFingerprint: undefined, pricingValidity: undefined, pricingCoverage: undefined/, "PDF cannot authorize pricing.");
+  const brochurePdfSource = await fs.readFile(new URL("../src/lib/itinerary-costing-pdf.ts", import.meta.url), "utf8");
+  assert.match(brochurePdfSource, /Optionals \/ Supplements|optionals = unique/, "Optional supplements can be imported.");
+  assert.match(brochurePdfSource, /hotelSelectionByDay/, "Selected hotels are reviewed separately from approved hotel rates.");
   const manualContent = { ...hydrated, overview: "Keep this Overview", inclusions: ["Custom manual inclusion"], fieldSources: { ...hydrated.fieldSources, inclusions: "Manual" } };
   const anotherProgramme = { ...programme, id: "CANONICAL-SECOND", code: "SECOND", inclusions: ["New programme inclusion"] };
   const changedProgramme = store.hydrateItineraryFromProgramme(manualContent, anotherProgramme);
@@ -305,6 +539,31 @@ try {
   assert.equal(programsStore.getPrograms().length, beforePrograms.length, "Repeated explicit saves do not rewrite the legacy Programme cache.");
   assert.equal((await store.listItineraries()).length, beforeItineraries.length + 1, "Repeated explicit saves do not duplicate Itineraries.");
 
+  const staleLegacyProgramme = { ...savedRouting.program, routing: [], status: "Archived" };
+  assert.deepEqual(
+    routingSave.customizedRoutingSaveErrors(customDraft, routeCities, [staleLegacyProgramme]),
+    [],
+    "An archived/stale legacy Programme cache row does not block a new routing form before durable state is checked.",
+  );
+  const metadataOnlyRetry = await routingSave.saveCustomizedRoutingToItineraryMaster(
+    { ...customDraft, categories: ["Changed presentation category"], travel_modes: ["Road"] },
+    routeCities,
+    "Test User",
+    "QUOTE-DRAFT-AGRA-1",
+  );
+  assert.equal(metadataOnlyRetry.itinerary.id, savedRouting.itinerary.id, "The same Programme code and route associates idempotently despite irrelevant metadata changes.");
+  await assert.rejects(
+    () => routingSave.saveCustomizedRoutingToItineraryMaster(
+      { ...customDraft, routing: [...customDraft.routing.slice(0, 2), { ...customDraft.routing[2], to_city: "Agra", to_city_id: "route-agra", to_city_ids: ["route-agra"] }, ...customDraft.routing.slice(3)] },
+      routeCities,
+      "Test User",
+      "QUOTE-DRAFT-AGRA-2",
+    ),
+    /Active Programme conflict.*different saved route/i,
+    "An active canonical Programme code cannot be repurposed for a different route.",
+  );
+  assert.equal((await store.listItineraries()).length, beforeItineraries.length + 1, "A rejected active conflict does not create another Itinerary Master record.");
+
   const existingSelection = { ...customDraft, program_mode: "existing", save_program_as_new: false };
   await assert.rejects(
     () => routingSave.saveCustomizedRoutingToItineraryMaster(existingSelection, routeCities, "Test User", "QUOTE-EXISTING"),
@@ -433,11 +692,57 @@ try {
     program_code: "MANUAL-AGRA-901",
     new_program_code: "MANUAL-AGRA-901",
   };
+  const retainedProgramme = programsStore.getPrograms().find((item) => item.code === "EMPRT05");
+  assert.ok(retainedProgramme, "The imported Programme remains in its local cache.");
+  const reusedDraft = { ...manualRoutingDraft, program_name: retainedProgramme.name, new_program_name: retainedProgramme.name, program_code: retainedProgramme.code, new_program_code: retainedProgramme.code };
+  const unchangedMaster = structuredClone(retainedProgramme);
+  assert.equal(routingSave.resolveProgrammeForNewRouting(reusedDraft, [retainedProgramme], []), undefined, "stale local Programme rows do not claim a code absent from the cloud routing registry");
+  const activeCloudRow = { programme_id: retainedProgramme.id, programme_code: retainedProgramme.code, programme_name: retainedProgramme.name, active: true };
+  const inactiveCloudRow = { ...activeCloudRow, active: false };
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting(reusedDraft, [], [activeCloudRow]), /already occupied by active routing/i);
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting(reusedDraft, [], [inactiveCloudRow]), /already occupied by inactive routing/i);
+  const freshProgramme = routingSave.newProgrammeRoutingIdentity(reusedDraft);
+  assert.ok(freshProgramme.id && freshProgramme.id !== freshProgramme.code, "new routes get a fresh stable ID independent of Programme Code");
+  assert.throws(() => routingSave.resolveProgrammeForNewRouting({ ...reusedDraft, new_program_name: "Different owner" }, [], [activeCloudRow]), /already occupied by active routing/i);
+  const reusedManual = await routingSave.saveManualRoutingToItineraryMaster(reusedDraft, routeCities, "Test", undefined, retainedProgramme);
+  assert.equal(reusedManual.program.id, retainedProgramme.id);
+  assert.equal(reusedManual.itinerary.routingSnapshot.routing[1].program_text, "Day 1 route");
+  assert.deepEqual(programsStore.getPrograms().find((item) => item.code === retainedProgramme.code), unchangedMaster);
+  const quoteOwner = { ...retainedProgramme, id: "TEST-REUSE-QUOTE", code: "TEST-REUSE-QUOTE", name: "Reusable quote programme" };
+  programsStore.addProgram(quoteOwner);
+  const quoteReuseDraft = { ...manualRoutingDraft, program_name: quoteOwner.name, new_program_name: quoteOwner.name, program_code: quoteOwner.code, new_program_code: quoteOwner.code };
+  const reusedQuote = await routingSave.saveCustomizedRoutingToItineraryMaster(quoteReuseDraft, routeCities, "Test", "QUOTE-REUSE-TEST", quoteOwner);
+  assert.equal(reusedQuote.itinerary.programmeId, quoteOwner.id);
+  assert.equal(reusedQuote.programCreated, true, "the first explicit routing creates an Itinerary Master record for the Programme");
   const manualSaved = await routingSave.saveManualRoutingToItineraryMaster(manualRoutingDraft, routeCities, "Manual Test User");
   assert.equal(manualSaved.itinerary.sourceQuotationId, "", "Manual routing has no quotation link.");
   assert.equal(manualSaved.itinerary.routingSnapshot.sourceType, "manual", "Manual routing is explicitly identified without pretending to be a quote.");
   assert.equal(store.explicitlySavedRoutingItineraries([manualSaved.itinerary]).length, 1, "Manual routing is visible in the routing master only after explicit save.");
   assert.equal(manualSaved.itinerary.brochureVersionId, undefined, "Manual routing does not fabricate brochure pricing coverage.");
+  const cloudRevision = routingSave.prepareManualRoutingCloudRevision(
+    { ...manualRoutingDraft, routing: manualRoutingDraft.routing.map((day) =>
+      day.day === 2 ? { ...day, program: "Cloud-edit route day two" } : day) },
+    routeCities, "Cloud Editor",
+    { ...manualSaved.itinerary, cloudActive: true },
+  );
+  assert.equal(cloudRevision.id, manualSaved.itinerary.id, "Cloud edits preserve the existing Itinerary ID.");
+  assert.equal(cloudRevision.programmeId, manualSaved.itinerary.programmeId, "Cloud edits preserve canonical Programme ID.");
+  assert.equal(cloudRevision.programmeCode, manualSaved.itinerary.programmeCode, "Cloud edits preserve Programme Code.");
+  assert.notEqual(cloudRevision.routingFingerprint, manualSaved.itinerary.routingFingerprint, "Cloud editing recalculates the fingerprint.");
+  assert.throws(() => routingSave.prepareManualRoutingCloudRevision(
+    { ...manualRoutingDraft, program_code: "DIFFERENT", new_program_code: "DIFFERENT" },
+    routeCities, "Cloud Editor", { ...manualSaved.itinerary, cloudActive: true },
+  ), /Programme Code cannot be changed/i, "Existing Programme Codes cannot be hijacked by edits.");
+  assert.throws(() => routingSave.prepareManualRoutingCloudRevision(
+    manualRoutingDraft, routeCities, "Cloud Editor", { ...manualSaved.itinerary, cloudActive: false },
+  ), /Inactive or deleted/i, "Inactive cloud routing edits fail closed.");
+  const cloudRegistryText = await fs.readFile("supabase/functions/crm-routing-registry/index.ts", "utf8");
+  assert.match(cloudRegistryText, /body.action === "delete"/, "Server supports guarded recoverable Delete action.");
+  assert.match(cloudRegistryText, /deleted_at/, "Server retains a soft-delete tombstone.");
+  assert.match(cloudRegistryText, /body.action === "restore"/, "Server supports guarded restoration.");
+  const masterPageText = await fs.readFile("src/routes/_authenticated/brochures/itinerary-master.tsx", "utf8");
+  assert.match(masterPageText, /prepareManualRoutingCloudRevision/, "Manual Routing editor supports cloud-first edits.");
+  assert.match(masterPageText, /deleteCloudRouting/, "Itinerary Master offers guarded Delete.");
   const manualEdit = await routingSave.saveManualRoutingToItineraryMaster({ ...manualRoutingDraft, routing: manualRoutingDraft.routing.map((row) => row.day === 2 ? { ...row, program: "Edited manual day two" } : row) }, routeCities, "Manual Test User", manualSaved.itinerary.id);
   assert.equal(manualEdit.itinerary.id, manualSaved.itinerary.id, "Editing a manual routing retains its explicit itinerary record.");
   assert.notEqual(manualEdit.itinerary.routingFingerprint, manualSaved.itinerary.routingFingerprint, "Editing routing content regenerates the canonical fingerprint.");
@@ -457,6 +762,55 @@ try {
     /already linked|already belongs/i,
     "Duplicate Programme Codes never overwrite an existing routing identity.",
   );
+
+  const retiredCode = "TEST-RECREATE-01";
+  const retiredName = "Kingdom Of Mahakaal";
+  const retiredId = "retired-test-programme-id";
+  const staleLocal = { ...savedRouting.program, id: retiredId, code: retiredCode, name: retiredName, status: "Active" };
+  globalThis.localStorage.setItem("mp_tourism_programs", JSON.stringify([...programsStore.getPrograms(), staleLocal]));
+  const oldSnapshot = {
+    ...savedRouting.itinerary,
+    id: "historical-retired-route",
+    title: retiredName,
+    code: retiredCode,
+    programmeId: retiredId,
+    programmeName: retiredName,
+    programmeCode: retiredCode,
+    sourceQuotationId: "historical-retired-quote",
+    routingSnapshot: {
+      ...savedRouting.itinerary.routingSnapshot,
+      programmeId: retiredId,
+      programmeName: retiredName,
+      programmeCode: retiredCode,
+      sourceQuotationId: "historical-retired-quote",
+    },
+  };
+  await store.saveItinerary(oldSnapshot, { replaceRoutingSnapshot: true });
+  const recreationDraft = {
+    ...customDraft,
+    program_name: retiredName,
+    program_code: retiredCode,
+    new_program_name: retiredName,
+    new_program_code: retiredCode,
+  };
+  assert.equal(routingSave.resolveProgrammeForNewRouting(recreationDraft, programsStore.getPrograms(), []), undefined, "a deleted routing code is absent from current ownership despite stale local/history records");
+  const beforeTargetedRefresh = routingSave.newProgrammeRoutingIdentity(recreationDraft);
+  const freshId = beforeTargetedRefresh.id;
+  assert.notEqual(freshId, retiredId, "the new route receives a fresh stable ID rather than reusing the retired one");
+  programsStore.refreshLocalProgrammeCodeOwnership(retiredCode, retiredId, null);
+  assert.equal(programsStore.getPrograms().find((item) => item.id === retiredId)?.status, "Archived", "targeted refresh retires the stale local master");
+  const recreatedRouting = await routingSave.saveCustomizedRoutingToItineraryMaster(
+    recreationDraft,
+    routeCities,
+    "Programme recreation regression",
+    "new-recreation-quote",
+    beforeTargetedRefresh,
+  );
+  assert.equal(recreatedRouting.program.id, freshId, "same-code and same-name recreation uses a fresh stable Programme ID");
+  assert.equal(recreatedRouting.programCreated, true);
+  const preservedRetiredRoute = (await store.listItineraries()).find((item) => item.id === oldSnapshot.id);
+  assert.equal(preservedRetiredRoute.routingSnapshot.programmeId, retiredId, "the retired IndexedDB route snapshot is preserved unchanged");
+  assert.equal(recreatedRouting.itinerary.routingSnapshot.programmeId, freshId, "the new route snapshot points to the fresh identity");
 
   const costingSource = await fs.readFile("src/routes/_authenticated/costing.tsx", "utf8");
   const stepFourSource = costingSource.slice(costingSource.indexOf("function Step4("), costingSource.indexOf("export function CustomizedRoutingEditor"));

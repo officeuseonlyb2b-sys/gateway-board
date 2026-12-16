@@ -1,0 +1,62 @@
+# Database-only, isolated staging target for restore and migration tests.
+# It deliberately publishes no ports and does not mount any production path.
+name: enchanting-crm-staging-supabase
+
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.11.0.002
+    container_name: enchanting-crm-staging-db
+    restart: "no"
+    networks:
+      - staging
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: supabase_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/staging_pg_password
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PORT: "5432"
+      # The Supabase image migration runner uses standard libpq connection
+      # variables. PGPASSWORD deliberately remains unset; see README.md.
+      PGHOST: /var/run/postgresql
+      PGPORT: "5432"
+      PGDATABASE: postgres
+      # Required by Supabase initialization. This must be a newly generated
+      # staging-only value; never place it in this file.
+      JWT_SECRET: ${STAGING_JWT_SECRET:?Set a staging-only JWT secret in the deployment environment}
+      # The matching Supabase jwt.sql initializes app.settings.jwt_exp from
+      # JWT_EXP. It is an integer number of seconds, not a JWT value.
+      JWT_EXP: ${STAGING_JWT_EXP:?Set a staging-only JWT expiry in seconds}
+    volumes:
+      - type: volume
+        source: staging_pgdata
+        target: /var/lib/postgresql/data
+      - type: bind
+        source: /opt/enchanting-crm-staging/db/staging_pg_password
+        target: /run/secrets/staging_pg_password
+        read_only: true
+      # Individual, staging-only override. This does not mask the image's
+      # init-scripts directory and contains no secret value.
+      - type: bind
+        source: /opt/enchanting-crm-staging/init-overrides/jwt.sql
+        target: /docker-entrypoint-initdb.d/init-scripts/99-jwt.sql
+        read_only: true
+      # Do not mount a directory at /docker-entrypoint-initdb.d. The image
+      # supplies its own init-scripts/ and migrations/ trees there. Any custom
+      # staging override must be an individually audited, read-only file mount
+      # to the verified in-image destination; see README.md.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres -h /var/run/postgresql"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+networks:
+  staging:
+    external: true
+    name: enchanting-crm-staging-net
+
+volumes:
+  staging_pgdata:
+    external: true
+    name: enchanting-crm-staging-pgdata

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
-import { Pencil, UserCheck, MapPin, ArrowRight, Search, X, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Pencil, UserCheck, MapPin, ArrowRight, Search, X, Plus, Trash2, Download, Upload } from "lucide-react";
 import { toast } from "sonner";
 import {
   db, useDB, GUIDE_LANGUAGES, DEFAULT_GUIDE_LANGUAGES, guidePrimaryLanguage, guideConfiguredLanguages,
@@ -18,6 +18,17 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inr } from "@/lib/format";
 import { notify } from "@/lib/notify";
+import { matchesTourSearch, tourCodeOf } from "@/lib/tour-master";
+import { MasterExcelDialog } from "@/components/MasterExcelDialog";
+import { downloadMasterTemplate, exportMasterExcel } from "@/lib/master-excel-transfer";
+import { useVisibleSelection } from "@/lib/use-visible-selection";
+import { BulkActionsToolbar } from "@/components/BulkActionsToolbar";
+import { Checkbox } from "@/components/ui/checkbox";
+import { MasterBulkEditDialog, type MasterBulkEditField } from "@/components/MasterBulkEditDialog";
+import { MasterBulkDeletePreviewDialog } from "@/components/MasterBulkDeletePreviewDialog";
+import { useAccessProfile } from "@/lib/crm/access";
+import { bulkDeleteCostingMasterRows, bulkEditCostingMasterRows, getMasterSyncState, subscribeMasterSync } from "@/lib/masters-remote";
+import { getBulkMutationTargetFailureReason, isVerifiedBulkMutationTarget } from "@/lib/bulk-mutation-gate";
 
 export const Route = createFileRoute("/_authenticated/guide")({
   head: () => ({ meta: [{ title: "Guides — MP Tourism Hub" }] }),
@@ -29,19 +40,32 @@ type Row = {
   guide: Guide | undefined;
 };
 
+const GUIDE_BULK_FIELDS: MasterBulkEditField[] = [
+  { key: "language", label: "Rate language", type: "select", context: true, initialValue: "English", options: GUIDE_LANGUAGES.map((language) => ({ label: language, value: language })) },
+  { key: "rate_1_to_5", label: "Rate for 1–5 pax", type: "number", initialValue: 0, getCurrentValue: (row, values) => ((row.values.language_rates as Record<string, GuideLanguageRate> | undefined)?.[String(values.language)]?.rate_1_to_5 ?? row.values.rate_1_to_5 ?? 0) },
+  { key: "rate_6_to_14", label: "Rate for 6–14 pax", type: "number", initialValue: 0, getCurrentValue: (row, values) => ((row.values.language_rates as Record<string, GuideLanguageRate> | undefined)?.[String(values.language)]?.rate_6_to_14 ?? row.values.rate_6_to_14 ?? 0) },
+  { key: "rate_15_plus", label: "Rate for 15+ pax", type: "number", initialValue: 0, getCurrentValue: (row, values) => ((row.values.language_rates as Record<string, GuideLanguageRate> | undefined)?.[String(values.language)]?.rate_15_plus ?? row.values.rate_15_plus ?? 0) },
+  { key: "description", label: "Notes / description", type: "textarea", initialValue: "" },
+  { key: "is_active", label: "Status", type: "boolean", initialValue: true },
+];
+
 function emptyRate(): GuideLanguageRate {
   return { rate_1_to_5: 0, rate_6_to_14: 0, rate_15_plus: 0 };
 }
 
 function GuidePage() {
+  const access = useAccessProfile();
   const data = useDB();
   const cities = useMemo(
-    () => [...data.destination_cities].sort((a, b) => a.name.localeCompare(b.name)),
+    () => data.destination_cities
+      .filter((city) => !(city as { retired_at?: string | null }).retired_at)
+      .sort((a, b) => a.name.localeCompare(b.name)),
     [data.destination_cities],
   );
   const [selectedId, setSelectedId] = useState<string>("");
   const [search, setSearch] = useState("");
   const [languageFilter, setLanguageFilter] = useState<string>("all");
+  const [excelOpen, setExcelOpen] = useState(false);
 
   useEffect(() => {
     if (!selectedId && cities.length) setSelectedId(cities[0].id);
@@ -57,12 +81,12 @@ function GuidePage() {
 
   const rows: Row[] = useMemo(() => {
     const tours = data.destination_tours
-      .filter((t) => t.city_id === selectedId)
-      .sort((a, b) => a.title.localeCompare(b.title));
+      .filter((t) => t.city_id === selectedId && !t.archived_at)
+      .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
     const q = search.trim().toLowerCase();
     return tours
       .map<Row>((tour) => ({ tour, guide: data.guides.find((g) => g.tour_id === tour.id) }))
-      .filter((r) => !q || r.tour.title.toLowerCase().includes(q))
+      .filter((r) => matchesTourSearch(r.tour, q))
       .filter((r) => {
         if (languageFilter === "all") return true;
         const langs = r.guide ? guideConfiguredLanguages(r.guide) : [];
@@ -72,9 +96,24 @@ function GuidePage() {
 
   const [editRow, setEditRow] = useState<Row | null>(null);
   const [viewRow, setViewRow] = useState<Row | null>(null);
+  const selection = useVisibleSelection(rows.map((row) => row.tour.id));
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkDeleteAllOpen, setBulkDeleteAllOpen] = useState(false);
+  const selectedRows = rows.filter((row) => selection.selected.has(row.tour.id));
+  const allCityGuideRows = data.destination_tours.filter((tour) => tour.city_id === selectedId && !tour.archived_at).map((tour) => ({
+    tour,
+    guide: data.guides.find((guide) => guide.tour_id === tour.id),
+  }));
+  const selectedGuideRows = selectedRows.filter((row) => row.guide);
+  const masterSync = useSyncExternalStore(subscribeMasterSync, getMasterSyncState, getMasterSyncState);
+  const bulkWriteEnvironmentReady = isVerifiedBulkMutationTarget() && masterSync.status === "ready";
+  const bulkEditEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_EDIT === "true" && bulkWriteEnvironmentReady;
+  const bulkDeleteEnabled = access.canManageCostingMasters && import.meta.env.VITE_ENABLE_COSTING_MASTER_BULK_DELETE === "true" && bulkWriteEnvironmentReady;
+  const deleteDisabledReason = !access.canManageCostingMasters ? "Only an active linked Super Admin can delete master records." : !isVerifiedBulkMutationTarget() ? (getBulkMutationTargetFailureReason() ?? "Build configuration is not pinned to the approved production target.") : masterSync.status !== "ready" ? `Master synchronization is ${masterSync.status}: ${masterSync.message || "wait for synchronization to finish."}` : "VITE_ENABLE_COSTING_MASTER_BULK_DELETE is not enabled in this build.";
 
   const tourCount = (cityId: string) =>
-    data.destination_tours.filter((t) => t.city_id === cityId).length;
+    data.destination_tours.filter((t) => t.city_id === cityId && !t.archived_at).length;
 
   const selectedCity = cities.find((c) => c.id === selectedId);
 
@@ -94,13 +133,13 @@ function GuidePage() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
-      <div>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div>
         <h1 className="text-2xl font-bold tracking-tight">Guides</h1>
         <p className="text-sm text-muted-foreground mt-1">
           Manage language-wise guide rates by tour. Tour titles are managed inside{" "}
           <Link to="/destinations" className="text-primary underline underline-offset-2">Destinations</Link>.
         </p>
-      </div>
+      </div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => setExcelOpen(true)}><Upload className="mr-1 h-4 w-4" />Import Excel</Button><Button variant="outline" size="sm" onClick={() => downloadMasterTemplate("guides")}>Template</Button><Button size="sm" onClick={() => exportMasterExcel("guides")}><Download className="mr-1 h-4 w-4" />Export Excel</Button></div></div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <Card className="p-4 lg:col-span-1 h-fit">
@@ -185,6 +224,11 @@ function GuidePage() {
                     ))}
                   </SelectContent>
                 </Select>
+                {access.canManageCostingMasters && (
+                  <Button size="sm" variant="outline" onClick={() => setBulkDeleteAllOpen(true)} disabled={!allCityGuideRows.some((row) => row.guide)}>
+                    Delete All Guides in {selectedCity.name}
+                  </Button>
+                )}
               </div>
 
               {rows.length === 0 ? (
@@ -203,10 +247,12 @@ function GuidePage() {
                   )}
                 </div>
               ) : (
+                <><div className="px-5 pt-3"><BulkActionsToolbar count={selection.count} onClear={selection.clear} onEdit={() => setBulkEditOpen(true)} onDelete={() => setBulkDeleteOpen(true)} editDisabled={!access.canManageCostingMasters} editDisabledReason="Only a Super Admin can edit costing masters" /></div>
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Tour Title</TableHead>
+                      <TableHead className="w-10"><Checkbox aria-label="Select all visible guide records" checked={selection.all} onCheckedChange={selection.toggleAll} /></TableHead>
+                      <TableHead>Tour</TableHead>
                       <TableHead>1-5 Pax</TableHead>
                       <TableHead>6-14 Pax</TableHead>
                       <TableHead>15+ Pax</TableHead>
@@ -226,8 +272,10 @@ function GuidePage() {
                       const disp = displayRates(g);
                       return (
                         <TableRow key={r.tour.id}>
+                          <TableCell><Checkbox aria-label={`Select ${r.tour.title}`} checked={selection.selected.has(r.tour.id)} onCheckedChange={() => selection.toggle(r.tour.id)} /></TableCell>
                           <TableCell className="font-medium">
-                            {r.tour.title}
+                            <span className="font-mono text-xs">{tourCodeOf(r.tour)}</span>
+                            <span className="mx-1 text-muted-foreground">—</span>{r.tour.title}
                             {disp.lang && (
                               <div className="text-[10px] text-muted-foreground mt-0.5">
                                 Showing {disp.lang} rates
@@ -267,6 +315,7 @@ function GuidePage() {
                     })}
                   </TableBody>
                 </Table>
+                </>
               )}
             </>
           )}
@@ -275,6 +324,86 @@ function GuidePage() {
 
       <GuidePricingDialog row={editRow} onOpenChange={(v) => !v && setEditRow(null)} />
       <GuideViewDialog row={viewRow} onOpenChange={(v) => !v && setViewRow(null)} />
+      <MasterBulkEditDialog
+        open={bulkEditOpen}
+        onOpenChange={setBulkEditOpen}
+        title="Bulk Edit Guide Rates"
+        description="Apply selected rate tiers for one language, notes, or status to all selected tours."
+        rows={selectedRows.map(({ tour, guide }) => ({
+          id: tour.id,
+          label: `${tourCodeOf(tour)} — ${tour.title}`,
+          values: {
+            language_rates: guide?.language_rates ?? {},
+            rate_1_to_5: guide?.rate_1_to_5 ?? 0,
+            rate_6_to_14: guide?.rate_6_to_14 ?? 0,
+            rate_15_plus: guide?.rate_15_plus ?? 0,
+            description: guide?.description ?? "",
+            is_active: guide?.is_active ?? true,
+          },
+        }))}
+        fields={GUIDE_BULK_FIELDS}
+        saveEnabled={bulkEditEnabled}
+        saveDisabledReason="The Super Admin-only bulk RPC is isolated-tested, but staging/live writes remain disabled until this environment is verified."
+        onApply={async (ids, patch) => {
+          const rateKeys = ["rate_1_to_5", "rate_6_to_14", "rate_15_plus"];
+          if (!rateKeys.some((key) => key in patch)) delete patch.language;
+          const result = await bulkEditCostingMasterRows("guides", ids, patch);
+          toast.success(`Guide master updated for ${result.updatedCount} selected tour(s).`);
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteOpen}
+        onOpenChange={setBulkDeleteOpen}
+        title="Guide Rates"
+        records={selectedRows.map(({ tour, guide }) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}${guide ? "" : " (no guide row configured)"}` }))}
+        dependencyPreview={[
+          `${selectedGuideRows.length} persisted guide row(s) match the selection; unconfigured rows are not deleted.`,
+          "The database checks exact guide IDs in quotation, routing, and Portal snapshots and stores a full backup before mutation.",
+        ]}
+        confirmationText={`DELETE GUIDES (${selectedGuideRows.length})`}
+        deleteEnabled={bulkDeleteEnabled && selectedGuideRows.length > 0}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          const confirmation = `DELETE GUIDES (${selectedGuideRows.length})`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "guides",
+            ids: selectedRows.map(({ tour }) => tour.id),
+            scopeDestinationId: selectedId,
+            deleteAll: false,
+            confirmation,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterBulkDeletePreviewDialog
+        open={bulkDeleteAllOpen}
+        onOpenChange={setBulkDeleteAllOpen}
+        title={`All Guide Rates in ${selectedCity?.name ?? "selected destination"}`}
+        records={allCityGuideRows.filter(({ guide }) => guide).map(({ tour }) => ({ id: tour.id, label: `${tourCodeOf(tour)} — ${tour.title}` }))}
+        dependencyPreview={[
+          `${allCityGuideRows.filter(({ guide }) => guide).length} guide row(s) in this destination will be backed up before deletion.`,
+          "The database rejects the entire scope if any guide ID is referenced by saved quotation, routing, or Portal JSON.",
+        ]}
+        isDeleteAll
+        confirmationText={`DELETE ALL GUIDES — ${selectedCity?.name ?? ""}`}
+        deleteEnabled={bulkDeleteEnabled && allCityGuideRows.some((row) => row.guide)}
+        deleteDisabledReason={deleteDisabledReason}
+        onConfirm={async () => {
+          const confirmation = `DELETE ALL GUIDES — ${selectedCity?.name ?? ""}`;
+          const result = await bulkDeleteCostingMasterRows({
+            collection: "guides",
+            ids: [],
+            scopeDestinationId: selectedId,
+            deleteAll: true,
+            confirmation,
+          });
+          selection.clear();
+          return result;
+        }}
+      />
+      <MasterExcelDialog module="guides" open={excelOpen} onOpenChange={setExcelOpen} />
     </div>
   );
 }

@@ -425,6 +425,74 @@ export function replaceQueryFromCloud(record: CrmQuery) {
   emit();
 }
 
+/** Apply a permitted Query edit without changing its identity, ownership, quotations, tasks, or history. */
+export function updateCrmQuery(
+  queryId: string,
+  patch: Pick<
+    CrmQuery,
+    | "customer"
+    | "contact_person"
+    | "mobile"
+    | "email"
+    | "market"
+    | "lead_source"
+    | "enquiry_type"
+    | "travel_type"
+    | "destination"
+    | "travel_start"
+    | "travel_end"
+    | "pax"
+    | "adults"
+    | "children"
+    | "ss"
+    | "child_ages"
+    | "requirement"
+    | "special_requirements"
+    | "tour_start_city"
+    | "tour_end_city"
+    | "routing"
+  >,
+  by: string,
+): CrmQuery | undefined {
+  if (!inited) load();
+  const current = getCrmQuery(queryId);
+  if (!current || current.deleted_at) return undefined;
+  const now = iso(new Date());
+  const updated: CrmQuery = {
+    ...current,
+    ...patch,
+    last_updated_by: by,
+    last_activity_at: now,
+    activities: [
+      { id: `a_${Date.now()}`, title: "Query details updated", at: now, by },
+      ...(current.activities || []),
+    ],
+  };
+  queries = queries.map((query) => (query.id === current.id ? updated : query));
+  logEvent({
+    type: "note_added",
+    by,
+    at: now,
+    title: "Query details updated",
+    detail: "Customer, travel, passenger, or requirement details were updated.",
+    query_id: updated.query_id,
+    lead_id: updated.lead_id,
+  });
+  persist();
+  return updated;
+}
+
+/** Remove a cloud-confirmed soft-deleted Query from all local caches and active views. */
+export function removeSoftDeletedQuery(queryId: string) {
+  if (!inited) load();
+  const removed = getCrmQuery(queryId);
+  if (!removed) return;
+  queries = queries.filter((query) => query.id !== removed.id);
+  // Tasks, quotations, and events are intentionally retained in their stores;
+  // only the active Query list is hidden by the database deletion workflow.
+  persist();
+}
+
 export function getQueryQuotationDraft(draftId: string): QueryQuotationDraft | undefined {
   return listCrmQueries()
     .flatMap((query) => query.quotation_drafts ?? [])

@@ -221,142 +221,111 @@
 
 /* -------- Quote print / PDF CSS -------- */
 @media print {
-  @page {
-    size: A4 landscape;
-    margin: 5mm;
-  }
+  @page { size: A4 landscape; margin: 8mm; }
 
-  body.quote-viewer-open * {
-    visibility: hidden !important;
-  }
-
-  body.quote-viewer-open .quote-print-target,
-  body.quote-viewer-open .quote-print-target * {
+  body.quote-viewer-open { margin: 0 !important; }
+  body.quote-viewer-open .quote-print-hidden-sibling { display: none !important; }
+  body.quote-viewer-open .quote-print-ancestor,
+  body.quote-viewer-open .quote-print-target-active {
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    transform: none !important;
     visibility: visible !important;
   }
+  body.quote-viewer-open .quote-print-target-active,
+  body.quote-viewer-open .quote-print-target-active * { visibility: visible !important; }
 
-  body.quote-viewer-open .quote-viewer-overlay {
+  body.quote-viewer-open .quote-viewer-overlay { position: static !important; display: block !important; background: transparent !important; overflow: visible !important; }
+  body.quote-viewer-open .quote-viewer-actions,
+  body.quote-viewer-open .quote-print-target-active .no-print { display: none !important; }
+  body.quote-viewer-open .quote-print-target-active .print-pdf-hide,
+  body.quote-viewer-open .print-commercial-matrix-page [data-print-matrix="empty"] { display: none !important; }
+  body.quote-viewer-open .quote-print-target-active {
     position: static !important;
-    background: transparent !important;
-    overflow: visible !important;
     display: block !important;
-  }
-
-  body.quote-viewer-open .quote-viewer-actions {
-    display: none !important;
-  }
-
-  body.quote-viewer-open .quote-print-target {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    box-shadow: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
+    box-shadow: none !important;
     font-size: 8pt;
+    overflow: visible !important;
   }
-
-  body.quote-viewer-open .quote-print-target thead {
-    display: table-header-group;
+  body.quote-viewer-open .quote-print-target-active [class*="overflow"] { overflow: visible !important; max-width: none !important; }
+  body.quote-viewer-open .quote-print-target-active table {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    table-layout: auto !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
-
-  body.quote-viewer-open .quote-print-target tr {
-    break-inside: avoid;
+  body.quote-viewer-open .quote-print-target-active th,
+  body.quote-viewer-open .quote-print-target-active td { overflow-wrap: anywhere; }
+  body.quote-viewer-open .quote-print-target-active thead {
+    display: table-header-group !important;
+    break-inside: avoid-page;
     page-break-inside: avoid;
+  }
+  body.quote-viewer-open .quote-print-target-active tbody {
+    display: table-row-group !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  body.quote-viewer-open .quote-print-target-active tr { break-inside: avoid-page; page-break-inside: avoid; }
+  body.quote-viewer-open .print-land-review .land-review-table-wrapper {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+  body.quote-viewer-open .print-land-review .land-review-table-wrapper > div:first-child {
+    break-after: avoid-page !important;
+    page-break-after: avoid !important;
+  }
+  body.quote-viewer-open .print-land-review .land-review-scroll {
+    break-before: avoid-page !important;
+    page-break-before: avoid !important;
   }
 
   body.quote-viewer-open .print-quotation-pages {
     display: flex !important;
     flex-direction: column !important;
-    gap: 4mm !important;
+    gap: 3mm !important;
     padding: 0 !important;
   }
-
-  body.quote-viewer-open .print-quotation-pages > * {
-    margin-top: 0 !important;
-    margin-bottom: 0 !important;
-  }
-
-  body.quote-viewer-open .print-trip-land-page {
-    order: 1;
-  }
-
-  body.quote-viewer-open .print-accommodation-section {
-    order: 2;
-  }
-
-  body.quote-viewer-open .print-optional-activities {
-    order: 3;
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-
-  body.quote-viewer-open .print-commercial-matrix-page {
-    order: 4;
-  }
-
-  body.quote-viewer-open .print-land-only-pages .print-commercial-matrix-page {
-    order: 2;
-  }
-
-  body.quote-viewer-open .print-land-only-pages .print-optional-activities {
-    order: 3;
-  }
-
-  body.quote-viewer-open .print-trip-land-page {
-    break-before: auto !important;
-    page-break-before: auto !important;
-    break-after: page !important;
-    page-break-after: always !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
-    overflow: visible !important;
-    zoom: var(--print-fit-scale, 1);
-  }
-
-  body.quote-viewer-open .print-commercial-matrix-page {
-    break-before: page !important;
-    page-break-before: always !important;
-    break-after: auto !important;
-    page-break-after: auto !important;
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
-    overflow: visible !important;
-    zoom: var(--print-fit-scale, 1);
-  }
-
-  body.quote-viewer-open .print-trip-land-page [class*="overflow-hidden"],
-  body.quote-viewer-open .print-trip-land-page [class*="overflow-x-auto"],
-  body.quote-viewer-open .print-trip-land-page .land-review-scroll,
-  body.quote-viewer-open .print-trip-land-page .land-review-table-wrapper,
-  body.quote-viewer-open .print-commercial-matrix-page [class*="overflow-hidden"],
-  body.quote-viewer-open .print-trip-land-page .overflow-x-auto,
-  body.quote-viewer-open .print-commercial-matrix-page .overflow-x-auto {
-    overflow: visible !important;
-    max-width: none !important;
-  }
-
-  body.quote-viewer-open .print-trip-land-page table,
-  body.quote-viewer-open .print-commercial-matrix-page table {
-    width: max-content !important;
-    max-width: none !important;
-  }
-
-  body.quote-viewer-open .print-trip-land-page th,
-  body.quote-viewer-open .print-trip-land-page td,
+  body.quote-viewer-open .print-quotation-pages > * { margin: 0 !important; min-width: 0 !important; }
+  body.quote-viewer-open .print-review-intro { order: 1; break-inside: avoid; page-break-inside: avoid; }
+  body.quote-viewer-open .print-commercial-matrix-page { order: 2; }
+  body.quote-viewer-open .print-land-review { order: 3; }
+  body.quote-viewer-open .print-accommodation-section { order: 4; }
+  body.quote-viewer-open .print-meals-section { order: 5; }
+  body.quote-viewer-open .print-commercial-matrix-page table { font-size: 7pt !important; }
+  body.quote-viewer-open .print-commercial-matrix-page th,
+  body.quote-viewer-open .print-commercial-matrix-page td,
+  body.quote-viewer-open .print-land-review th,
+  body.quote-viewer-open .print-land-review td,
   body.quote-viewer-open .print-accommodation-section th,
   body.quote-viewer-open .print-accommodation-section td,
-  body.quote-viewer-open .print-optional-activities th,
-  body.quote-viewer-open .print-optional-activities td {
-    padding-top: 2px !important;
-    padding-bottom: 2px !important;
+  body.quote-viewer-open .print-meals-section th,
+  body.quote-viewer-open .print-meals-section td { padding: 2px 3px !important; }
+  body.quote-viewer-open .quote-print-target-active [data-testid="consolidated-notes-v25"] { overflow: visible !important; box-shadow: none !important; }
+  body.quote-viewer-open .quote-print-target-active [data-testid="consolidated-notes-v25"] > .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
+  body.quote-viewer-open .quote-print-target-active [data-testid="notes-optionals-v25"],
+  body.quote-viewer-open .quote-print-target-active [data-testid="please-note-v26"] { break-inside: auto; }
 
-  * {
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 }
 
 /* -------- Costing / Rate Sheet landscape print -------- */

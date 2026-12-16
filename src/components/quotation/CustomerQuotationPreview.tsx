@@ -1,6 +1,9 @@
+import { useRef, useState } from "react";
 import { FileDown, Printer, Save, Send, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import type { QuoteDraft } from "@/lib/wizard/types";
+import { ConsolidatedNotesPreview } from "./ConsolidatedNotesPreview";
 import { FinalCostingWorkspace } from "./FinalCostingWorkspace";
 
 interface Props {
@@ -16,53 +19,53 @@ interface Props {
   onRequestReview: () => void;
 }
 
-const PRINTABLE_A4_LANDSCAPE = { width: 1085, height: 756 };
-const TRIP_LAND_HEIGHT_SAFETY = 0.96;
-const PRINT_FIT_SELECTOR = ".print-trip-land-page, .print-commercial-matrix-page";
+function printPreview(target: HTMLDivElement | null) {
+  if (!target) return;
 
-function preparePrintFit() {
-  document.querySelectorAll<HTMLElement>(PRINT_FIT_SELECTOR).forEach((section) => {
-    section.style.removeProperty("--print-fit-scale");
-    const contentWidth = Math.max(section.scrollWidth, section.getBoundingClientRect().width);
-    const contentHeight = Math.max(section.scrollHeight, section.getBoundingClientRect().height);
-    const availableHeight =
-      PRINTABLE_A4_LANDSCAPE.height *
-      (section.classList.contains("print-trip-land-page") ? TRIP_LAND_HEIGHT_SAFETY : 1);
-    const scale = Math.min(
-      PRINTABLE_A4_LANDSCAPE.width / Math.max(1, contentWidth),
-      availableHeight / Math.max(1, contentHeight),
-      1,
-    );
-    const fittedScale = Math.max(0.1, scale);
-    section.style.setProperty("--print-fit-scale", String(fittedScale));
-    section.dataset.printFitScale = fittedScale.toFixed(4);
-  });
-}
-
-function clearPrintFit() {
-  document.querySelectorAll<HTMLElement>(PRINT_FIT_SELECTOR).forEach((section) => {
-    section.style.removeProperty("--print-fit-scale");
-    delete section.dataset.printFitScale;
-  });
-}
-
-const nextAnimationFrame = () =>
-  new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
-async function printPreview() {
   document.body.classList.add("quote-viewer-open");
-  window.addEventListener("beforeprint", preparePrintFit, { once: true });
+  target.classList.add("quote-print-target-active");
+  const ancestors: HTMLElement[] = [];
+  const hiddenSiblings: HTMLElement[] = [];
+  let branch: HTMLElement = target;
+  while (branch.parentElement && branch.parentElement !== document.body) {
+    const parent = branch.parentElement;
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling !== branch && sibling instanceof HTMLElement) {
+        sibling.classList.add("quote-print-hidden-sibling");
+        hiddenSiblings.push(sibling);
+      }
+    }
+    parent.classList.add("quote-print-ancestor");
+    ancestors.push(parent);
+    branch = parent;
+  }
+  for (const sibling of Array.from(document.body.children)) {
+    if (sibling !== branch && sibling instanceof HTMLElement) {
+      sibling.classList.add("quote-print-hidden-sibling");
+      hiddenSiblings.push(sibling);
+    }
+  }
+
+  let cleaned = false;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     document.body.classList.remove("quote-viewer-open");
-    clearPrintFit();
+    target.classList.remove("quote-print-target-active");
+    ancestors.forEach((ancestor) => ancestor.classList.remove("quote-print-ancestor"));
+    hiddenSiblings.forEach((sibling) => sibling.classList.remove("quote-print-hidden-sibling"));
+    window.removeEventListener("afterprint", cleanup);
+    window.removeEventListener("pagehide", cleanup);
   };
   window.addEventListener("afterprint", cleanup, { once: true });
-  await document.fonts?.ready;
-  await nextAnimationFrame();
-  await nextAnimationFrame();
-  preparePrintFit();
-  window.print();
-  window.setTimeout(cleanup, 1_500);
+  window.addEventListener("pagehide", cleanup, { once: true });
+  try {
+    target.getBoundingClientRect();
+    window.print();
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /** Step 10 renders the Step 9 sheet from the same draft snapshot. */
@@ -78,6 +81,9 @@ export function CustomerQuotationPreview({
   onFinalize,
   onRequestReview,
 }: Props) {
+  const printTargetRef = useRef<HTMLDivElement>(null);
+  const [confirmFinal, setConfirmFinal] = useState(false);
+
   return (
     <div className="space-y-5">
       <div className="no-print flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -95,12 +101,12 @@ export function CustomerQuotationPreview({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={printPreview}>
+          <Button variant="outline" onClick={() => printPreview(printTargetRef.current)}>
             <Printer className="mr-2 h-4 w-4" /> Print
           </Button>
           <Button
             variant="outline"
-            onClick={printPreview}
+            onClick={() => printPreview(printTargetRef.current)}
             title="Choose Save as PDF in the print dialog"
           >
             <FileDown className="mr-2 h-4 w-4" /> Export PDF
@@ -108,6 +114,12 @@ export function CustomerQuotationPreview({
           <Button variant="outline" onClick={onRequestReview}>
             <Send className="mr-2 h-4 w-4" /> Request Review
           </Button>
+          {draft.query_type === "Brochure" && (
+            <Button disabled={!canFinalize || isFinalizing} onClick={() => setConfirmFinal(true)} title={finalizeBlockers.join(" ") || "Confirm and save the final Brochure costing."}>
+              <ShieldCheck className="mr-2 h-4 w-4" />
+              {isFinalizing ? "Finalizing…" : "Final"}
+            </Button>
+          )}
           <Button variant="outline" onClick={onSaveDraft}>
             <Save className="mr-2 h-4 w-4" />
             {draft.query_type === "Brochure" ? "Save Brochure Draft" : "Save Draft"}
@@ -115,16 +127,6 @@ export function CustomerQuotationPreview({
           {draft.query_type === "Brochure" && (
             <Button variant="outline" onClick={onExportDraft}>
               <FileDown className="mr-2 h-4 w-4" /> Download Draft Backup
-            </Button>
-          )}
-          {draft.query_type === "Brochure" && (
-            <Button
-              disabled={!canFinalize || isFinalizing}
-              onClick={onFinalize}
-              title={finalizeBlockers.join(" ") || "Save this immutable Brochure pricing snapshot."}
-            >
-              <ShieldCheck className="mr-2 h-4 w-4" />
-              {isFinalizing ? "Saving..." : "Save Final Pricing Snapshot"}
             </Button>
           )}
           {draft.query_type !== "Brochure" && (
@@ -143,6 +145,21 @@ export function CustomerQuotationPreview({
           )}
         </div>
       </div>
+
+      {draft.query_type === "Brochure" && (
+        <AlertDialog open={confirmFinal} onOpenChange={setConfirmFinal}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Finalize this brochure?</AlertDialogTitle>
+              <AlertDialogDescription>Do you want to finalize this brochure? This saves the completed Brochure costing as an immutable final pricing snapshot. Independent Portal pricing approval and publication remain separate.</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={isFinalizing}>Cancel</AlertDialogCancel>
+              <AlertDialogAction disabled={!canFinalize || isFinalizing} onClick={() => { void onFinalize(); }}>Yes, Finalize</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       {!isFinalizing && finalizeBlockers.length > 0 && (
         <div className="no-print rounded-lg border border-red-200 bg-red-50/70 p-4 text-sm text-red-800">
@@ -172,8 +189,9 @@ export function CustomerQuotationPreview({
         </div>
       )}
 
-      <div className="quote-print-target bg-white">
+      <div ref={printTargetRef} className="quote-print-target bg-white">
         <FinalCostingWorkspace draft={draft} set={() => undefined} readOnly />
+        <ConsolidatedNotesPreview draft={draft} />
       </div>
     </div>
   );

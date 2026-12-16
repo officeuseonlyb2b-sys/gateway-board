@@ -147,6 +147,12 @@ export function canAccessPath(profile: AccessProfile, pathname: string) {
     "/queries/analytics",
   ];
   if (common.includes(path)) return true;
+  // Sales employees can open the shared Itinerary Builder. The previous
+  // path whitelist covered /brochures but not this child route, causing
+  // every employee sidebar click to redirect back to their dashboard.
+  // Pricing approval is STILL checked separately by the server's
+  // portal_pricing_approver flag and independent-submitter rule.
+  if (path === "/brochures/itineraries") return isSalesRole(profile.role);
   if (["/queries/review", "/queries/quotation-review", "/queries/assisted"].includes(path))
     return ["Sales Executive", "Senior Sales Executive", "Sales Manager"].includes(profile.role);
   // The existing Query Workspace route is shared by all Sales roles. The

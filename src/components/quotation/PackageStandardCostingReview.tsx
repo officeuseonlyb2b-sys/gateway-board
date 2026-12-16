@@ -2230,22 +2230,26 @@ function PackageStandardCostingReviewImpl({
         landOnly ? "print-land-only-pages" : landMeals ? "print-land-meals-pages" : ""
       }`}
     >
-      <div className="print-trip-land-page space-y-3">
+      <div className="print-review-intro space-y-3">
         <Masthead draft={costingDraft} />
         <TripInformation draft={costingDraft} />
-        <div className="print-commercial-matrix-page [&_h2]:text-[#103353]">
-          <CommercialPackageMatrix
-            draft={costingDraft}
-            set={set}
-            readOnly={readOnly}
-            displaySelection={draft.land_review_display_selection}
-          />
-        </div>
-        {scope.landPart && (
+      </div>
+      <div className="print-commercial-matrix-page [&_h2]:text-[#103353]">
+        <CommercialPackageMatrix
+          draft={costingDraft}
+          set={set}
+          readOnly={readOnly}
+          displaySelection={draft.land_review_display_selection}
+        />
+      </div>
+      {scope.landPart && (
+        <div className="print-land-review">
           <LandReview draft={draft} costingDraft={costingDraft} set={set} readOnly={readOnly} />
-        )}
-        {accommodationOnly &&
-          (dynamicAccommodation ? (
+        </div>
+      )}
+      {accommodationOnly && (
+        <div className="print-accommodation-section">
+          {dynamicAccommodation ? (
             <AccommodationDynamicCostingReview
               draft={costingDraft}
               options={costingDraft.hotel_options.slice(0, 4)}
@@ -2254,8 +2258,9 @@ function PackageStandardCostingReviewImpl({
             />
           ) : (
             <AccommodationReview draft={costingDraft} sectionNumber={4} />
-          ))}
-      </div>
+          )}
+        </div>
+      )}
       {!landOnly &&
         !accommodationOnly &&
         (landMeals ? (

@@ -36,6 +36,7 @@ export interface BrochureVersion {
   validity_from: string;
   validity_till: string;
   source_quote_id: string;
+  source_kind?: "Reviewed PDF";
   source_quote_hash?: string;
   route_fingerprint?: string;
   scenarios: BrochureScenario[];
@@ -155,16 +156,20 @@ export function savedBrochureCostingEligibility(
     source.pax_max < source.pax_min
   )
     reasons.push("Invalid Pax range");
+  // EMP_AVAILABLE_PAX_ONLY_V23: Final costings may legitimately have NO
+  // selling rate for a requested pax (e.g. 13, 14, 15). Preserve the source's
+  // configured range for audit, but publish only saved, positive rate scenarios.
+  // Missing pax combinations must return PRICE_ON_REQUEST, never 0 or a guess.
   const rows = quote.rate_sheet_rows || [];
-  if (!rows.length) reasons.push("Missing Pax-range pricing");
-  else if (source) {
-    const expected = Array.from(
-      { length: source.pax_max - source.pax_min + 1 },
-      (_, index) => source.pax_min + index,
-    );
-    const missing = expected.filter((pax) => !rows.some((row) => row.pax === pax));
-    if (missing.length) reasons.push(`Missing Pax-range pricing for ${missing.join(", ")} Pax`);
-  }
+  const hasValidScenario = rows.some((row) =>
+    Number.isInteger(row.pax) &&
+    row.pax >= (source?.pax_min ?? 1) &&
+    row.pax <= (source?.pax_max ?? 0) &&
+    ([row.single, row.double, row.triple, row.quad].some(
+      (price) => typeof price === "number" && Number.isFinite(price) && price > 0,
+    )),
+  );
+  if (!hasValidScenario) reasons.push("No valid positive saved selling-price scenarios were found");
   return { eligible: reasons.length === 0, reasons };
 }
 
@@ -292,7 +297,10 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
   return (quote.rate_sheet_rows || []).flatMap((row, rowIndex) =>
     occupancyRates.flatMap(([occupancy, rateKey]) => {
       const price = row[rateKey];
-      if (!Number.isFinite(price) || price <= 0) return [];
+      // Only stored positive prices for valid pax can become published rows.
+      if (!Number.isInteger(row.pax) || !quote.brochure_source ||
+          row.pax < quote.brochure_source.pax_min || row.pax > quote.brochure_source.pax_max ||
+          !Number.isFinite(price) || price <= 0) return [];
       return [
         {
           id: `${row.option_key}-${row.transport_variation_id || row.vehicle}-${row.pax}-${occupancy}-${row.brochure_validity_from || ""}-${row.brochure_validity_till || ""}`,
@@ -301,8 +309,8 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
           accommodation_option_id: row.option_key,
           transport: row.vehicle,
           transport_variation_id: row.transport_variation_id,
-          validity_from: row.brochure_validity_from,
-          validity_till: row.brochure_validity_till,
+          validity_from: row.brochure_validity_from || quote.brochure_source.validity_from,
+          validity_till: row.brochure_validity_till || quote.brochure_source.validity_till,
           occupancy,
           price_per_person: price,
           group_total: price * row.pax,
@@ -312,6 +320,68 @@ export function scenariosFromQuote(quote: SavedQuote): BrochureScenario[] {
     }),
   );
 }
+/** Only persist a PDF-origin Brochure locally AFTER the protected server
+ * confirms the immutable source document and reviewed pricing version. */
+export async function saveServerConfirmedPdfBrochureVersion(
+  version: BrochureVersion,
+): Promise<BrochureVersion> {
+  if (version.source_kind !== "Reviewed PDF" ||
+      !version.source_quote_hash || !/^[a-f0-9]{64}$/.test(version.source_quote_hash) ||
+      version.source_quote_id !== "pdf:sha256:" + version.source_quote_hash ||
+      version.status !== "Ready for Review" ||
+      version.validation_errors.length)
+    throw new Error("Server-confirmed reviewed PDF Brochure identity is invalid.");
+  const records = await allBrochures();
+  const existing = records.find((item) => item.id === version.id);
+  if (existing) {
+    if (JSON.stringify(existing) !== JSON.stringify(version))
+      throw new Error("Saved PDF Brochure versions are immutable.");
+    return existing;
+  }
+  const saved = await putAndVerifyLargeRecord(version, brochureLibraryStore);
+  indexedBrochureCache.set(saved.id, saved);
+  refreshCache();
+  listeners.forEach((listener) => listener());
+  return saved;
+}
+
+/** Canonical comparison tolerates JSONB property order without changing a price. */
+function sameExactSavedScenarios(expected: BrochureScenario[], actual: BrochureScenario[]): boolean {
+  const canonical = (value: unknown): unknown => Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === "object"
+      ? Object.fromEntries(Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, part]) => [key, canonical(part)]))
+      : value;
+  return JSON.stringify(canonical(expected)) === JSON.stringify(canonical(actual));
+}
+
+/** Copy a verified authoritative Final Brochure from the employee-authorized
+ * CRM Cloud source, retaining its original version ID and selling prices. */
+export async function importExactFinalBrochureVersion(version: BrochureVersion, quote: SavedQuote): Promise<BrochureVersion> {
+  if (!version.id || !version.brochure_id || version.source_quote_id !== quote.id ||
+      !quote.content_hash || version.source_quote_hash !== quote.content_hash ||
+      version.programme_id !== quote.brochure_source?.programme_id ||
+      !version.route_fingerprint || quote.costing_complete !== true ||
+      !["Ready for Review", "Published"].includes(version.status) ||
+      version.validation_errors.length || !version.scenarios.length ||
+      !sameExactSavedScenarios(scenariosFromQuote(quote), version.scenarios))
+    throw new Error("CRM Cloud Final Pricing source or scenario matrix did not match the immutable quote.");
+  const records = await allBrochures();
+  const existing = records.find((item) => item.id === version.id);
+  if (existing) {
+    if (JSON.stringify(existing) !== JSON.stringify(version))
+      throw new Error("An existing local Brochure version ID has different content. It was not overwritten.");
+    return existing;
+  }
+  if (records.some(item => item.source_quote_id === quote.id && item.id !== version.id))
+    throw new Error("Another local Brochure version is bound to this exact quote. Verify its version identity first.");
+  const saved = await putAndVerifyLargeRecord(version, brochureLibraryStore);
+  indexedBrochureCache.set(saved.id, saved);
+  refreshCache();
+  listeners.forEach(listener => listener());
+  return saved;
+}
+
 export async function createBrochureFromQuote(
   quote: SavedQuote,
   createdBy: string,

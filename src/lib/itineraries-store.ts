@@ -2,7 +2,7 @@ import type { ProgramRoutingRow, SavedProgram } from "@/lib/wizard/agents-store"
 
 export type ItineraryStatus = "Routing Saved" | "Draft" | "Published";
 export type ManualSectionKey = "highlights" | "inclusions" | "exclusions" | "facts" | "notes";
-export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Excel" | "Manual";
+export type ItineraryFieldSource = "Programme" | "Brochure Costing" | "Completed Costing" | "PDF" | "Excel" | "Manual";
 
 export interface ItineraryDay {
   day: number;
@@ -12,6 +12,8 @@ export interface ItineraryDay {
   overnightCity: string;
   travelMode?: string;
   tourTitles?: string[];
+  /** City-specific services extracted from a quotation; description is linked to an exact saved master entry only. */
+  tourSelections?: Array<{ city: string; title: string; description?: string; source?: "Destination Tour Master" | "Saved Costing" }>;
   meals: string;
   description: string;
   sightseeing: string;
@@ -29,6 +31,15 @@ export interface ItineraryRecord {
   costingQuoteId?: string;
   brochureId?: string;
   brochureVersionId?: string;
+  /** Original PDF source; never represents pricing approval. */
+  pdfSource?: {
+    sourceId: string;
+    filename: string;
+    size: number;
+    sha256: string;
+    reviewStatus: "Pending Review" | "Reviewed" | "Rejected";
+    createdAt: string;
+  };
   /** Server-confirmed portal approval record; never inferred from local status. */
   portalSnapshot?: { id: string; status: "Pending" | "Approved" | "Rejected"; version: number; submittedAt?: string; approvedAt?: string };
   portalPublication?: { packageId: string; revision: number; url: string; status: "published"; publishedAt: string };
@@ -64,7 +75,10 @@ export interface ItineraryRecord {
   cloudSyncError?: string;
   cloudSyncedAt?: string;
   cloudActive?: boolean;
+  /** Reversible master removal marker; historical Programme identity stays reserved. */
+  cloudDeletedAt?: string | null;
   importIdentity?: string;
+  sourcePdfSha256?: string;
   importedAt?: string;
   importWarnings?: string[];
   sourcePricing?: unknown[];

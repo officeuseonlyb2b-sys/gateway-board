@@ -1,0 +1,141 @@
+/**
+ * v25 LOCAL-ONLY Consolidated Notes: read-only projection of saved Costing selections.
+ * Approved text: BOS Price Sheet Pre Defined Text Content, Sections 02–04.
+ * Do not persist this projection or claim it has been approved for final PDF output.
+ */
+import type { DB } from "@/lib/mock-store";
+import type { HotelOption, QuoteDraft } from "@/lib/wizard/types";
+import { calculateMealCostingRows, mealCostingTotal } from "@/lib/wizard/calc";
+import { buildAccommodationApprovedContent } from "@/lib/wizard/accommodation-approved-content";
+import { buildMealsApprovedContent } from "@/lib/wizard/meals-approved-content";
+import { buildLandApprovedContent } from "@/lib/wizard/land-approved-content";
+
+export interface NotesGroup {
+  label: string;
+  bullets: string[];
+}
+export interface ConsolidatedNotes {
+  included: NotesGroup[];
+  excluded: NotesGroup[];
+  optional: NotesGroup[];
+  review: string[];
+}
+
+const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+
+function makeCollector() {
+  const rows = new Map<string, string[]>();
+  const seen = new Set<string>();
+  return {
+    add(label: string, text: string) {
+      const line = text.trim();
+      if (!line) return;
+      const token = normalize(line);
+      if (seen.has(token)) return;
+      seen.add(token);
+      if (!rows.has(label)) rows.set(label, []);
+      rows.get(label)!.push(line);
+    },
+    groups(): NotesGroup[] {
+      return [...rows].map(([label, bullets]) => ({ label, bullets }));
+    },
+  };
+}
+
+/**
+ * Consolidates the already-tested v22/v23/v24.1 approved text sources.
+ * The current selected hotel option is an ALTERNATIVE; it is never merged with
+ * other hotel options, which would overstate nights and included meals.
+ */
+export function buildConsolidatedNotes(
+  draft: QuoteDraft,
+  db: DB,
+  option: HotelOption,
+  enabled: { accommodation: boolean; meals: boolean; land: boolean },
+): ConsolidatedNotes {
+  const included = makeCollector();
+  const excluded = makeCollector();
+  const optional = makeCollector();
+  const review: string[] = [];
+
+  if (enabled.accommodation) {
+    const accommodation = buildAccommodationApprovedContent(draft, option, db);
+    for (const line of accommodation.inclusions) {
+      // v22 has hotel-plan meal counts; v23 includes BOTH hotel-plan and separately
+      // booked meals. Only v23's complete meal summary should survive here.
+      if (enabled.meals && (/^total meals included:/i.test(line) ||
+          /^all included meals at the hotels/i.test(line))) continue;
+      included.add("Accommodation & Meal Plan", line);
+    }
+    for (const line of accommodation.optionals) optional.add("Accommodation", line);
+    for (const line of accommodation.explicitlyExcludedNights) {
+      excluded.add("Accommodation", `Not included: ${line}.`);
+    }
+    for (const line of accommodation.pendingNights) {
+      review.push(`Hotel booking pending: ${line}. Do not claim it as included.`);
+    }
+    for (const line of accommodation.unsupportedPlans) {
+      review.push(`Meal plan requires review: ${line}.`);
+    }
+    // The approved consolidated accommodation/meal exclusion appears once
+    // under general exclusions further below; do not repeat it per module.
+  }
+
+  if (enabled.meals) {
+    const rows = calculateMealCostingRows(draft, db, option.key);
+    const optionalLunch = mealCostingTotal(draft, rows, "Lunch", "optional");
+    const optionalDinner = mealCostingTotal(draft, rows, "Dinner", "optional");
+    const meal = buildMealsApprovedContent(draft, option, db, rows, {
+      optionalLunchFinal: optionalLunch.final_total,
+      optionalDinnerFinal: optionalDinner.final_total,
+      optionalLunchPP: optionalLunch.per_person,
+      optionalDinnerPP: optionalDinner.per_person,
+    });
+    for (const line of meal.inclusions) included.add("Meals", line);
+    for (const line of meal.includedDetails) included.add("Meals", line);
+    for (const line of meal.optionalText) optional.add("Meals", line);
+    for (const line of meal.optionalDetails) optional.add("Meals", line);
+    for (const line of meal.excludedSelections) excluded.add("Meals", line);
+    // The price comes from the same optional total as Step 8, never a fabricated
+    // amount. For range/brochure pricing, the displayed per-person value is only
+    // the current selected costing scenario, not a universal flat rate.
+    const optionalCount = meal.counts.optionalLunch + meal.counts.optionalDinner;
+    if (optionalCount > 0 && meal.supplementPrice.finalTotal > 0) {
+      optional.add("Meals", `Meal supplement (current costing scenario): ₹${Math.round(meal.supplementPrice.finalTotal).toLocaleString("en-IN")} total; ₹${Math.round(meal.supplementPrice.perPerson).toLocaleString("en-IN")} per person.`);
+    }
+    review.push(...meal.priceReviewWarnings);
+  }
+
+  if (enabled.land) {
+    const land = buildLandApprovedContent(draft, db);
+    for (const row of land.included) included.add(row.section, row.text);
+    for (const row of land.optional) optional.add(row.section, row.text);
+    for (const line of land.exclusions) {
+      if (/^not included:\s*services of professional/i.test(line)) {
+        excluded.add("Guides & Escorts", line);
+      } else if (/^GST as applicable/i.test(line)) {
+        excluded.add("Taxes", line);
+      } else {
+        excluded.add("General Exclusions", line);
+      }
+    }
+    review.push(...land.review);
+  } else {
+    // The master document's universal exclusions still apply to accommodation-
+    // only quotations, but we do not invent a selected Land service.
+    excluded.add("General Exclusions", "Accommodation, meals and transportation services other than those specifically mentioned under Inclusions.");
+    excluded.add("General Exclusions", "Entrance fees, admission tickets, permits, guide and escort services, activities and experiences other than those specifically mentioned under Inclusions.");
+    excluded.add("General Exclusions", "Airfare and train fare.");
+    excluded.add("General Exclusions", "Expenses of a personal nature, such as laundry, telephone calls, room service, minibar consumption and beverages.");
+    excluded.add("General Exclusions", "Tips and gratuities to drivers, guides, hotel staff and other service providers.");
+    excluded.add("General Exclusions", "Travel and medical insurance.");
+    excluded.add("General Exclusions", "Any services not specifically mentioned under Inclusions.");
+  }
+
+  return {
+    included: included.groups(),
+    excluded: excluded.groups(),
+    optional: optional.groups(),
+    review: [...new Set(review.filter(Boolean))],
+  };
+}

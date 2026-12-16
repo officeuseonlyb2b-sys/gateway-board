@@ -12,6 +12,8 @@ export type BrochureHotelRateInput = Omit<BrochureHotelRateDraft, "hotel_id">;
 
 export type BrochureRateResolution =
   | { status: "covered"; rate: BrochureHotelRate }
+  | { status: "blackout" }
+  | { status: "unverified_season"; rate: BrochureHotelRate }
   | { status: "legacy_basis"; rate: BrochureHotelRate }
   | { status: "unverified_pricing_basis"; rate: BrochureHotelRate }
   | {
@@ -50,6 +52,8 @@ export function createBrochureHotelRateDraft(hotelId: string): BrochureHotelRate
     id: uid(),
     hotel_id: hotelId,
     rate_basis: "per_night",
+    season_category: "custom",
+    custom_season_name: "",
     pricing_basis: UNVERIFIED_BROCHURE_RATE_PRICING_BASIS,
     validity_from: "",
     validity_to: "",
@@ -59,6 +63,17 @@ export function createBrochureHotelRateDraft(hotelId: string): BrochureHotelRate
     extra_bed: 0,
     child: 0,
   };
+}
+
+export function brochureSeasonLabel(
+  rate: Pick<BrochureHotelRate, "season_category" | "custom_season_name">,
+): string {
+  if (rate.season_category === "summer") return "Summer Season";
+  if (rate.season_category === "winter") return "Winter Season";
+  if (rate.season_category === "wildlife") return "Wildlife Season";
+  if (rate.season_category === "custom" && rate.custom_season_name?.trim())
+    return rate.custom_season_name.trim();
+  return "Unknown / legacy season";
 }
 
 export function brochureRatePricingBasisIsVerified(
@@ -194,6 +209,11 @@ export function resolveBrochureHotelRate(
     (rate) => rate.validity_from <= from && to <= rate.validity_to,
   );
   if (matches.length === 1) {
+    if (
+      !matches[0].season_category ||
+      (matches[0].season_category === "custom" && !matches[0].custom_season_name?.trim())
+    )
+      return { status: "unverified_season", rate: matches[0] };
     if (matches[0].rate_basis !== "per_night")
       return { status: "legacy_basis", rate: matches[0] };
     if (!brochureRatePricingBasisIsVerified(matches[0].pricing_basis))

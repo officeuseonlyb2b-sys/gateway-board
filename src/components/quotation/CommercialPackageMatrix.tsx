@@ -167,7 +167,7 @@ function CommercialPackageMatrixImpl({
   const showMisc = scope.landPart;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" data-print-matrix={rows.length ? "populated" : "empty"}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">
@@ -186,7 +186,7 @@ function CommercialPackageMatrixImpl({
                 ? "Transport variation × actual Pax → selected Land components → Final Land Price PP"
                 : accommodationOnly
                   ? "Actual Pax → option-wise selected meals, accommodation and Final Accommodation + Meals Price PP"
-                  : "Transport variation × actual Pax → common Land Cost PP → option-wise Lunch, Dinner, Accommodation and Package Price PP"}
+                    : <span className="print-pdf-hide">Transport variation × actual Pax → common Land Cost PP → option-wise Lunch, Dinner, Accommodation and Package Price PP</span>}
           </p>
               {brochureMode && (
                 <p className="mt-1 text-xs font-medium text-primary">
@@ -511,7 +511,7 @@ function CommercialPackageMatrixImpl({
               ? "Accommodation Part: selected hotel rooms and meals only. Land services are excluded."
               : dynamicMode
                 ? "Dynamic: common Land PP + option meals + the actual allocated-room accommodation PP. Incomplete allocations remain pending."
-                : "Standard: common Land PP + option Lunch PP + Dinner PP + relevant SGL/DBL/TRP Accommodation PP."}
+                : <span className="print-pdf-hide">Standard: common Land PP + option Lunch PP + Dinner PP + relevant SGL/DBL/TRP Accommodation PP.</span>}
       </p>
     </div>
   );

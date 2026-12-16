@@ -62,6 +62,8 @@ import {
   type GuideLanguage,
 } from "@/lib/mock-store";
 import { useAuth } from "@/lib/auth-mock";
+import { activeDestinationRoutingCities } from "@/lib/active-routing-cities";
+import { tourCodeOf } from "@/lib/tour-master";
 import {
   useDraft,
   writeDraft,
@@ -103,9 +105,11 @@ import {
   type Agent,
   type ProgramRoutingRow,
 } from "@/lib/wizard/agents-store";
-import { listCloudRoutingProgrammes, syncRoutingToCloud } from "@/lib/crm-routing-registry";
+import { listCloudRoutingProgrammes, listCloudRoutings, syncRoutingToCloud } from "@/lib/crm-routing-registry";
 import {
   customizedRoutingSaveErrors,
+  newProgrammeRoutingIdentity,
+  resolveProgrammeForNewRouting,
   saveCustomizedRoutingToItineraryMaster,
 } from "@/lib/wizard/customized-routing-save";
 import { setItineraryCloudSyncStatus } from "@/lib/itineraries-store";
@@ -139,6 +143,8 @@ import {
 import { computeScenario } from "@/lib/wizard/scenario";
 import { buildLandPart } from "@/lib/wizard/costsheet";
 import { isRoutingReady, validateQuoteForFinalization } from "@/lib/wizard/validation";
+import { withBrochureSaveStage, withVerifiedFinalPricing } from "@/lib/brochure-save-stage";
+// EMP_BROCHURE_STAGE_AND_NO_DUPLICATE_V1
 import { brochureSellingValidityError } from "@/lib/wizard/brochure-validation";
 
 import { findRatePlan, availableMealPlans } from "@/lib/wizard/rate-lookup";
@@ -172,6 +178,7 @@ import { Step12 } from "@/components/quotation/steps/StepEntrances";
 import { Step13 } from "@/components/quotation/steps/StepGuide";
 import { Step14 } from "@/components/quotation/steps/StepMisc";
 import { Step15 } from "@/components/quotation/steps/StepHotels";
+import { LandApprovedPreview } from "@/components/quotation/LandApprovedPreview";
 import { Step16 } from "@/components/quotation/steps/StepCosting";
 import { CustomerQuotationPreview } from "@/components/quotation/CustomerQuotationPreview";
 import { DynamicAccommodationDiagnostic } from "@/components/quotation/DynamicAccommodationDiagnostic";
@@ -540,7 +547,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         )
       : undefined;
   const draftFingerprint = (value: QuoteDraft) =>
-    JSON.stringify({ ...value, updated_at: undefined });
+    JSON.stringify({ ...value, updated_at: undefined, emp_brochure_save_stage: undefined, emp_final_pricing_snapshot: undefined });
   const currentDraftFingerprint = draft ? draftFingerprint(draft) : "";
   const lastPersistedDraftFingerprint = activeDraftRecord
     ? draftFingerprint(activeDraftRecord.wizard_state)
@@ -571,11 +578,12 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         ...(!draft?.program_id
           ? ["Programme: Select a canonical Programme before saving a Brochure pricing snapshot."]
           : []),
-        ...(unchangedFromSavedVersion
-          ? [
-              "Snapshot: This exact Brochure draft is already saved. Change the draft before saving another snapshot.",
-            ]
-          : []),
+        // V121: This exact Brochure draft may already have a LOCAL immutable
+        // snapshot while the protected CRM Cloud receipt is still missing.
+        // Let Step 10 retry: saveBrochureQuote and createBrochureFromQuote
+        // reuse their exact source ID/content. The server still has to return
+        // the matching Brochure ID and a valid SHA-256 before marking Final.
+        // Never bypass review blockers or permit an unverified Portal Push.
         ...(brochureValidityError ? [brochureValidityError] : []),
         ...(finalizationReview?.blockers.map((item) => `${item.section}: ${item.message}`) ?? []),
       ]
@@ -830,7 +838,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
   // Keep a resumable named draft in sync after the recipient is known. The
   // generated quote is written separately and is never used as an editable draft.
   useEffect(() => {
-    if (!initialized || !draft || (step < 2 && !currentDraftId)) return;
+    if (!initialized || !draft || (step < 2 && !currentDraftId) || (draft.query_type === "Brochure" && !draft.program_id && !currentDraftId)) return;
     const timer = window.setTimeout(() => {
       const state = draft.step === step ? draft : { ...draft, step };
       let id: string;
@@ -898,6 +906,11 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
     const next = {
       ...current,
       ...patch,
+      // Any actual brochure content edit moves a previously Final costing back to Draft.
+      ...(current.query_type === "Brochure" &&
+          (current as QuoteDraft & {emp_brochure_save_stage?: string}).emp_brochure_save_stage === "final" &&
+          Object.keys(patch).some(key => key !== "step" && key !== "updated_at")
+        ? {emp_brochure_save_stage: "draft" as const, emp_final_pricing_snapshot: undefined} : {}),
       ...(customizedRoutingChanged && patch.customized_routing_saved !== true
         ? {
             customized_routing_saved: false,
@@ -975,10 +988,15 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
       toast.error(errors.join(" "));
       return;
     }
-    if (!window.confirm("Save this routing as a canonical Programme and create or link its Itinerary Master draft? This does not complete Brochure Costing or publish anything.")) return;
-
     routingSaveInFlightRef.current = true;
     try {
+      const code = (latest.new_program_code || latest.program_code || "").trim().toUpperCase();
+      const name = (latest.new_program_name || latest.program_name || "").trim();
+      if (!code || !name) throw new Error("Programme Code and Programme Name are required before saving a routing.");
+      const cloudRoutings = await listCloudRoutings(true);
+      resolveProgrammeForNewRouting(latest, getPrograms(), cloudRoutings);
+      if (!window.confirm(`Save a new routing for ${name} (${code}) to Itinerary Master? This does not publish anything; existing quotations and routing snapshots remain unchanged.`)) return;
+      const programmeIdentity = newProgrammeRoutingIdentity(latest);
       flushDraftPersistence();
       let sourceQuotationId =
         currentDraftId || `routing-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}`;
@@ -993,30 +1011,39 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         dbData.cities,
         access.employee?.name || user?.name || "Quotation author",
         sourceQuotationId,
+        programmeIdentity,
       );
       await setItineraryCloudSyncStatus(result.itinerary.id, "Local Saved");
       try {
-        await syncRoutingToCloud(result.itinerary);
+        writeDraft(result.draft);
+        const persistedDraftId = persistToDrafts(result.draft, {
+          silent: true,
+          id: sourceQuotationId,
+          name: result.program.name,
+        });
+        const persistedDraft = getDraft(persistedDraftId);
+        if (
+          persistedDraft?.wizard_state.customized_routing_saved !== true ||
+          persistedDraft.wizard_state.program_id !== result.program.id
+        ) {
+          throw new Error("The quotation’s saved Programme association could not be verified.");
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Local quotation linkage could not be verified.";
+        throw new Error(`Local Saved · Quotation association failed; CRM Cloud sync was not attempted: ${message}`);
+      }
+      try {
+        await syncRoutingToCloud(result.itinerary, undefined, true);
         await setItineraryCloudSyncStatus(result.itinerary.id, "Cloud Synced");
       } catch (error) {
         // Local routing remains saved, but cannot be represented as shared
         // until the authenticated CRM Cloud readback has succeeded.
         const message = error instanceof Error ? error.message : "CRM Cloud did not confirm the routing.";
         await setItineraryCloudSyncStatus(result.itinerary.id, "Sync Failed", message);
-        throw new Error(`Local Saved · Sync Failed: ${message}`);
-      }
-      writeDraft(result.draft);
-      const persistedDraftId = persistToDrafts(result.draft, {
-        silent: true,
-        id: sourceQuotationId,
-        name: result.program.name,
-      });
-      const persistedDraft = getDraft(persistedDraftId);
-      if (
-        persistedDraft?.wizard_state.customized_routing_saved !== true ||
-        persistedDraft.wizard_state.program_id !== result.program.id
-      ) {
-        throw new Error("The quotation’s saved Programme association could not be verified.");
+        const syncFailure = new Error(`Local Saved · Sync Failed: ${message}`) as Error & { status?: number };
+        const status = error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
+        if (typeof status === "number") syncFailure.status = status;
+        throw syncFailure;
       }
       toast.success(`Routing saved to Itinerary Master: ${result.program.name} · ${result.program.code}.`);
     } catch (error) {
@@ -1093,19 +1120,39 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           latest.program_name || undefined,
           dbData.cities,
         );
-        try { await persistAuthoritativeBrochureVersion(brochure, quote); }
-        catch (error) { toast.warning(`Brochure remains safely stored in this browser; cloud persistence failed and can be retried: ${error instanceof Error ? error.message : "unknown error"}`); }
+        let authoritativeConfirmed = false;
+        let cloudPersistenceError = "";
+        try {
+          await persistAuthoritativeBrochureVersion(brochure, quote);
+          authoritativeConfirmed = true;
+        } catch (error) {
+          cloudPersistenceError = error instanceof Error ? error.message : "unknown error";
+          // A locally generated reference matrix is not a server-confirmed Final.
+          // Never label the CRM Cloud source Final if the source hash and version
+          // were not acknowledged by the protected pricing persistence endpoint.
+          toast.warning(`Final pricing NOT confirmed by CRM Cloud: ${cloudPersistenceError}. Local quote and rate rows are preserved for review and retry.`);
+        }
         let draftPersistenceWarning = "";
         let editableDraftSaved = false;
         try {
-          persistToDrafts(latest, { silent: true, name: latest.program_name || "Brochure draft" });
+          // The Final tab and its saved prices must travel together to other
+          // CRM Cloud sessions. Never attach unconfirmed numbers as authoritative.
+          const finalDraft = authoritativeConfirmed
+            ? withVerifiedFinalPricing(latest, quote, brochure)
+            : withBrochureSaveStage(latest, "draft");
+          persistToDrafts(finalDraft, { silent: true, name: latest.program_name || "Brochure draft" });
+          writeDraft(finalDraft);
           editableDraftSaved = true;
         } catch (error) {
           draftPersistenceWarning = error instanceof Error ? error.message : "The editable draft could not be refreshed.";
         }
         if (editableDraftSaved) setLastSavedDraftFingerprint(draftFingerprint(latest));
+        if (!authoritativeConfirmed) {
+          toast.error(`Final pricing is NOT server-confirmed; Portal Push stays blocked. Resolve Cloud persistence, then use Final again to retry the same saved quote/version. ${cloudPersistenceError}${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`, { duration: 12000 });
+          return;
+        }
         toast.success(
-          `Final Brochure pricing snapshot V${brochure.version} saved under ${brochure.programme_name}. Local IndexedDB was preserved.${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`,
+          `Server-confirmed Final Brochure pricing snapshot V${brochure.version} saved under ${brochure.programme_name}. Original price rows are preserved.${draftPersistenceWarning ? ` Editable draft warning: ${draftPersistenceWarning}` : ""}`,
         );
         return;
       }
@@ -1306,7 +1353,9 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
                   const name =
                     window.prompt("Name this draft (optional):", draft.program_name || "") ||
                     undefined;
-                  persistToDrafts(latest, { name });
+                  const savedDraft = withBrochureSaveStage(latest, "draft");
+                  persistToDrafts(savedDraft, { name });
+                  if (latest.query_type === "Brochure") writeDraft(savedDraft);
                   toast.success("Draft saved and available in Drafts.");
                 } catch (error) {
                   const diagnostic = quotationOperationDiagnostic("save draft", error);
@@ -1956,6 +2005,7 @@ export function StepContent({
         </div>
       </div>
       {inner}
+      {step === 7 && <LandApprovedPreview draft={draft} />}
     </div>
   );
 }
@@ -2547,6 +2597,32 @@ function BrochureProgrammeSelector({ draft, set }: StepProps) {
         </Popover>
       </div>
       {selected && <BrochureProgrammeDetails programme={selected} />}
+      <div className="rounded-lg border p-4 space-y-3" data-emp-feature="v116-brochure-program-categories">
+        <div>
+          <Label>Program Category</Label>
+          <p className="text-xs text-muted-foreground mt-1">Select one or more tags for this brochure. Tags are saved with this brochure costing draft.</p>
+        </div>
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Program Category">
+          {CATEGORY_TAGS.map((tag) => {
+            const selected = draft.categories.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => set({ categories: selected ? draft.categories.filter((item) => item !== tag) : [...draft.categories, tag] })}
+                className={cn(
+                  "px-4 py-2 rounded-full border-2 text-sm font-medium transition-colors",
+                  selected ? "bg-accent text-accent-foreground border-accent" : "bg-background border-border hover:border-primary/40",
+                )}
+              >
+                {tag}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-xs text-muted-foreground">Selected for brochure: {draft.categories.length ? draft.categories.join(", ") : "None"}</p>
+      </div>
     </div>
   );
 }
@@ -3008,6 +3084,10 @@ export function CustomizedRoutingEditor({
 }: StepProps & { onSaveCustomizedRouting: () => void | Promise<void> }) {
   const d = useDB();
   const programmes = usePrograms();
+  const activeRoutingCities = useMemo(
+    () => activeDestinationRoutingCities(d.cities, d.destination_cities),
+    [d.cities, d.destination_cities],
+  );
   const routingSaveErrors = customizedRoutingSaveErrors(draft, d.cities, programmes);
   const routingAlreadySaved = draft.customized_routing_saved === true;
   const cityName = (id: string) => d.cities.find((c) => c.id === id)?.name || "";
@@ -3320,7 +3400,7 @@ export function CustomizedRoutingEditor({
                               </SelectValue>
                             </SelectTrigger>
                             <SelectContent>
-                              {[...d.cities]
+                              {[...activeRoutingCities]
                                 .sort((a, b) =>
                                   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                                 )
@@ -3350,7 +3430,7 @@ export function CustomizedRoutingEditor({
                             )
                           : undefined;
                         const finalCityId = finalCity?.id;
-                        const available = d.cities
+                        const available = activeRoutingCities
                           .filter((c) => !selected.includes(c.id))
                           .sort((a, b) =>
                             a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
@@ -3468,7 +3548,7 @@ export function CustomizedRoutingEditor({
                             </SelectTrigger>
                             <SelectContent>
                               <SelectItem value={OVERNIGHT_NONE}>— None —</SelectItem>
-                              {[...d.cities]
+                              {[...activeRoutingCities]
                                 .sort((a, b) =>
                                   a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                                 )
@@ -3502,7 +3582,7 @@ export function CustomizedRoutingEditor({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value={OVERNIGHT_NONE}>— None —</SelectItem>
-                            {[...d.cities]
+                            {[...activeRoutingCities]
                               .sort((a, b) =>
                                 a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
                               )
@@ -3584,14 +3664,17 @@ export function CustomizedRoutingEditor({
                           );
                           if (!destCity) return [] as Array<{ id: string; title: string }>;
                           return [...d.destination_tours]
-                            .filter((tour) => tour.city_id === destCity.id)
-                            .sort((a, b) => a.title.localeCompare(b.title));
+                            .filter((tour) => tour.city_id === destCity.id && !tour.archived_at)
+                            .sort((a, b) => tourCodeOf(a).localeCompare(tourCodeOf(b)));
                         };
                         const selectedMap = r.tours_selected_by_city || {};
                         const selectedIdMap = r.tour_ids_by_city || {};
-                        const toggle = (cid: string, tour: { id: string; title: string }) => {
+                        const selectedCodeMap = r.tour_codes_by_city || {};
+                        const toggle = (cid: string, tour: { id: string; title: string; tour_code?: string }) => {
                           const list = selectedMap[cid] || [];
                           const idList = selectedIdMap[cid] || [];
+                          const codeList = selectedCodeMap[cid] || [];
+                          const code = tourCodeOf(tour);
                           const isSelected = list.includes(tour.title) || idList.includes(tour.id);
                           const next = isSelected
                             ? list.filter((title) => title !== tour.title)
@@ -3599,9 +3682,13 @@ export function CustomizedRoutingEditor({
                           const nextIds = isSelected
                             ? idList.filter((id) => id !== tour.id)
                             : [...idList, tour.id];
+                          const nextCodes = isSelected
+                            ? codeList.filter((value) => value !== code)
+                            : [...codeList, code];
                           updateRow(i, {
                             tours_selected_by_city: { ...selectedMap, [cid]: next },
                             tour_ids_by_city: { ...selectedIdMap, [cid]: nextIds },
+                            tour_codes_by_city: { ...selectedCodeMap, [cid]: nextCodes },
                           });
                         };
                         if (allIds.length === 0) {

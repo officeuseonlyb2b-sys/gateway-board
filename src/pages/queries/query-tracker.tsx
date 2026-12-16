@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Clock3,
+  Pencil,
+  Trash2,
   IndianRupee,
   Plus,
   UserRoundCheck,
@@ -24,9 +27,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useAccessibleQueries } from "@/lib/crm/access";
+import { useAccessibleQueries, useAccessProfile } from "@/lib/crm/access";
+import { softDeleteCrmQueryNow } from "@/lib/crm/crm-remote";
 import { useCrmHydrationStatus, useEmployees } from "@/lib/crm/store";
 import type { CrmQuery } from "@/lib/crm/types";
+import { QueryEditDialog } from "@/components/crm/query-edit-dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 const fmt = (value?: string) =>
   value ? new Date(value).toLocaleDateString("en-GB", { dateStyle: "medium" }) : "—";
@@ -77,6 +92,7 @@ function SortableHead({
 export default function QueryTracker() {
   const navigate = useNavigate();
   const queries = useAccessibleQueries();
+  const access = useAccessProfile();
   const hydrationStatus = useCrmHydrationStatus();
   const employees = useEmployees();
   const ownerName = (query: CrmQuery) =>
@@ -87,6 +103,32 @@ export default function QueryTracker() {
     key: "received",
     direction: "desc",
   });
+  const [editing, setEditing] = useState<CrmQuery | null>(null);
+  const [deleting, setDeleting] = useState<CrmQuery | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const canEdit = (query: CrmQuery) =>
+    access.role === "Super Admin" ||
+    Boolean(
+      access.employee &&
+        [query.owner, query.created_by].some(
+          (value) => value === access.employee?.id || value === access.employee?.name,
+        ),
+    );
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setDeleteBusy(true);
+    try {
+      await softDeleteCrmQueryNow(deleting.id);
+      toast.success(`${deleting.query_id} was moved out of active Query views.`);
+      setDeleting(null);
+      navigate({ to: "/queries/query-tracker" });
+    } catch (error) {
+      console.error("[crm] query soft delete failed", error);
+      toast.error("The Query could not be deleted. Only a linked Super Admin may delete it.");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
   const totals = useMemo(
     () => ({
       open: scope.filtered.filter((query) => query.work_status === "Open" || !query.work_status)
@@ -187,6 +229,7 @@ export default function QueryTracker() {
                     direction={sort.direction}
                     onSort={changeSort}
                   />
+                  <TableHead className="w-[104px]"><span className="sr-only">Actions</span></TableHead>
                   <SortableHead
                     label="Received"
                     column="received"
@@ -251,6 +294,20 @@ export default function QueryTracker() {
                         {query.customer_type} · {query.costing_basis || query.travel_type}
                       </p>
                     </TableCell>
+                    <TableCell onClick={(event) => event.stopPropagation()}>
+                      <div className="flex items-center gap-1">
+                        {canEdit(query) && (
+                          <Button variant="ghost" size="icon" aria-label={`Edit ${query.query_id}`} onClick={() => setEditing(query)}>
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {access.role === "Super Admin" && (
+                          <Button variant="ghost" size="icon" aria-label={`Delete ${query.query_id}`} onClick={() => setDeleting(query)}>
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{fmt(query.created_at)}</TableCell>
                     <TableCell>
                       <p className="font-semibold">{query.customer}</p>
@@ -293,7 +350,7 @@ export default function QueryTracker() {
                 ))}
                 {scope.filtered.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={8} className="h-28 text-center text-slate-500">
+                    <TableCell colSpan={9} className="h-28 text-center text-slate-500">
                       {hydrationStatus === "error"
                         ? "Queries could not be refreshed from Supabase."
                         : hydrationStatus === "loading"
@@ -307,6 +364,25 @@ export default function QueryTracker() {
           </div>
         </CardContent>
       </Card>
+      {editing && access.employee && (
+        <QueryEditDialog query={editing} open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(null)} actor={access.employee.id} />
+      )}
+      <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => !open && !deleteBusy && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete Query?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleting ? `${deleting.query_id} will be soft-deleted and removed from active views. Quotations, tasks, and activity history are retained.` : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleteBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={deleteBusy} onClick={(event) => { event.preventDefault(); void confirmDelete(); }}>
+              {deleteBusy ? "Deleting…" : "Delete Query"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
