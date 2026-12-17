@@ -4,7 +4,7 @@ $hotel = 'src/components/quotation/steps/StepHotels.tsx'
 if ((git hash-object $hotel) -ne 'a3245c93ba61c0879cc7be9fd5acaa569a2756d6') { throw 'Local hotel file changed' }
 $archive = [IO.Path]::GetTempFileName()
 try {
-  git archive --format=tar.gz --output=$archive $commit -- supabase/migrations/20261217235900_crm_published_brochures.sql src/lib/published-catalogue.ts src/lib/itineraries-store.ts src/components/brochures/PublishedItineraryLibrary.tsx scripts/test-published-catalogue.mjs
+  git -c core.autocrlf=false -c core.eol=lf archive --format=tar.gz --output=$archive $commit -- supabase/migrations/20261217235900_crm_published_brochures.sql src/lib/published-catalogue.ts src/lib/itineraries-store.ts src/components/brochures/PublishedItineraryLibrary.tsx scripts/test-published-catalogue.mjs
   if ($LASTEXITCODE -ne 0) { throw 'Cannot export reviewed files' }
   $packed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($archive))
 } finally { Remove-Item -LiteralPath $archive }
@@ -38,7 +38,22 @@ base64 -d <<'HOTELDATA' > src/components/quotation/steps/StepHotels.tsx
 __HOTEL__
 HOTELDATA
 test "$(git hash-object --no-filters src/components/quotation/steps/StepHotels.tsx)" = a3245c93ba61c0879cc7be9fd5acaa569a2756d6
-test "$(git hash-object --no-filters supabase/migrations/20261217235900_crm_published_brochures.sql)" = 7452ab9ed1a87f8f28de502fca49c7863f06d36c
+python3 - <<'VERIFY'
+import hashlib,pathlib
+def blob(b):
+    return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+for path, expected in [["supabase/migrations/20261217235900_crm_published_brochures.sql","7452ab9ed1a87f8f28de502fca49c7863f06d36c"],["src/lib/published-catalogue.ts","0a580fc8bfdb0fe2a6b3c3eede37cba475294b16"],["src/lib/itineraries-store.ts","eb46968a176a193403519695de39ee5f38f407d0"],["src/components/brochures/PublishedItineraryLibrary.tsx","7a7a1ba952f9033635af9cb1ccbeb2992c8b92e2"],["scripts/test-published-catalogue.mjs","32dd054f97e7cc9cf8ea621c36dd37a9a920a9e9"]]:
+    p=pathlib.Path(path)
+    data=p.read_bytes()
+    if blob(data)!=expected:
+        fixed=data.replace(b'\r\n',b'\n')
+        if blob(fixed)!=expected:
+            raise SystemExit(f'STOP {path} actual={blob(data)} expected={expected}')
+        p.write_bytes(fixed)
+        print('CRLF normalized:',path)
+    assert blob(p.read_bytes())==expected
+print('PASS: all five Git blobs verified')
+VERIFY
 echo 'Build arguments (names only)'
 awk '/^ARG /{split($2,a,"=");print a[1]}' Dockerfile.emp-63c87a0
 echo 'Source hotel preview markers'
