@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 umask 077
 svc=analytics_crm-frontend-staging
-old=emp-crm-marketing:v135-1797533145
+old=emp-crm-marketing:v134-1797533145
 oldid=$(docker image inspect -f '{{.Id}}' "$old")
 work=/root/emp-v134.rcavB76r
 base=$work/source
@@ -67,7 +67,7 @@ test "$(git hash-object --no-filters supabase/migrations/20261218010000_crm_broc
 echo "V134 input hashes passed"
 out=$(mktemp -d "$work/release.XXXXXXXX")
 envfile=$(mktemp /dev/shm/v133.XXXXXXXX)
-tag="emp-crm-marketing:v134-$(date +%s)"
+tag="emp-crm-marketing:v135-$(date +%s)"
 smoke=
 switched=0
 stage=config
