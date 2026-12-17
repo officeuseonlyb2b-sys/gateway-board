@@ -498,7 +498,7 @@ export function Step15({ draft, set }: StepProps) {
                           ? brochureReferenceRatesForHotel(selection.hotel_id, d.brochure_hotel_rates)
                           : [];
                         const referenceRate = referenceRates.length === 1 ? referenceRates[0] : undefined;
-                        const displayedRate = rate || referenceRate;
+                        const displayedRate = rate || (resolution?.status === "unverified_pricing_basis" ? resolution.rate : undefined) || referenceRate;
                         const rateMessage = resolution
                           ? brochureRateResolutionMessage(resolution)
                           : sellingValidityResolution
@@ -531,7 +531,7 @@ export function Step15({ draft, set }: StepProps) {
                                       {hotelPool.map((hotel) => <SelectItem key={hotel.id} value={hotel.id}>{hotel.name}</SelectItem>)}
                                     </SelectContent>
                                   </Select>
-                                  <div className="mt-1 text-[10px] text-muted-foreground">{selection?.hotel_id ? `${selection.hotel_id} · Source: Brochure Rate` : isNight ? "Select a hotel for this overnight" : "Optional pre-tour hotel stay"}</div>
+                                  <div className="mt-1 text-[10px] text-muted-foreground">{selection?.hotel_id ? "Saved Brochure Rate" : isNight ? "Select a hotel for this overnight" : "Optional pre-tour hotel stay"}</div>
                                   {referenceRate && <div className="mt-1 text-[10px] text-amber-800">Saved Brochure Rate — Valid {fmtDateShort(referenceRate.validity_from)} to {fmtDateShort(referenceRate.validity_to)}. Set Brochure selling validity to confirm pricing coverage.</div>}
                                   {referenceRates.length > 1 && <div className="mt-1 text-[10px] text-amber-800">{referenceRates.length} saved Brochure Rate periods found. Set Brochure selling validity to select the applicable period.</div>}
                                   {resolution && !rate && !referenceRate && <div className="mt-1 text-[10px] text-amber-800">{rateMessage}</div>}
@@ -552,7 +552,9 @@ export function Step15({ draft, set }: StepProps) {
                                   ? `Brochure Rate · Per Night · ${previewedBrochureScenario.validity_from} – ${previewedBrochureScenario.validity_to}`
                                   : referenceRate
                                     ? `Saved Brochure Rate · ${brochureSeasonLabel(referenceRate)} · Valid ${fmtDateShort(referenceRate.validity_from)} – ${fmtDateShort(referenceRate.validity_to)} · pricing coverage pending`
-                                    : `Hotel-level estimate · ${brochureSeasonLabel(displayedRate)} · Brochure Rate · Per Night`
+                                    : resolution?.status === "unverified_pricing_basis"
+                                      ? `Saved Brochure Rate · ${brochureSeasonLabel(displayedRate)} · individual occupancy amounts shown for review; full matrix not verified`
+                                      : `Hotel-level estimate · ${brochureSeasonLabel(displayedRate)} · Brochure Rate · Per Night`
                                 : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                   ? "Rates vary by departure period — see dated scenarios"
                                 : isNight && !selection?.no_hotel
@@ -564,7 +566,9 @@ export function Step15({ draft, set }: StepProps) {
                                 {isNight && selection?.no_hotel
                                   ? "—"
                                   : displayedRate
-                                    ? <><div>{inr(displayedRate[field])}</div><div className="text-[9px] text-muted-foreground">{brochurePriceBasisLabel(displayedRate.pricing_basis[field])}</div></>
+                                    ? displayedRate.pricing_basis[field] === "unverified" || typeof displayedRate[field] !== "number" || !Number.isFinite(displayedRate[field])
+                                      ? <span className="text-amber-700">Not configured</span>
+                                      : <><div>{inr(displayedRate[field])}</div><div className="text-[9px] text-muted-foreground">{brochurePriceBasisLabel(displayedRate.pricing_basis[field])}</div></>
                                     : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                       ? "Select a date band"
                                     : isNight && selection?.hotel_id
