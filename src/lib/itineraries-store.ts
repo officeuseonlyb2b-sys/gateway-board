@@ -475,3 +475,16 @@ export function findImportDuplicate(records: ItineraryRecord[], identity: string
   const normalizedCode = code.trim().toLocaleLowerCase();
   return records.find((record) => (identity && record.importIdentity === identity) || (normalizedCode && record.code.trim().toLocaleLowerCase() === normalizedCode));
 }
+
+/** Never replace an existing draft, even when two tabs start editing together. */
+export async function addPortalDraft(record: ItineraryRecord) {
+  const database = await openItineraryDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = database.transaction(RECORDS, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error || new Error("Unable to create local draft"));
+      tx.objectStore(RECORDS).add(record);
+    });
+  } finally { database.close(); }
+}
