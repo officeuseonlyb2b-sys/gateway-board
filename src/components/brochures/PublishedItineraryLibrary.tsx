@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { Eye, FileText, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { getItineraryBanner, listItineraries, type ItineraryRecord } from "@/lib/itineraries-store";
+import { supabase } from "@/integrations/supabase/client";
+import { libraryItems, readCatalogue, bannerUrlFor, publishedCopy, type LibraryItem, type PublishedRow } from "@/lib/published-catalogue";
+import { addPortalDraft, saveItineraryBanner, getItineraryBanner, listItineraries, type ItineraryRecord } from "@/lib/itineraries-store";
 import { createItineraryPdf } from "@/lib/itinerary-pdf";
 import type { BrochureVersion } from "@/lib/brochures-store";
 import type { SavedQuote } from "@/lib/quotes-store";
@@ -20,31 +22,76 @@ export function PublishedItineraryLibrary({
   brochures: BrochureVersion[];
   quotes: SavedQuote[];
 }) {
-  const [packages, setPackages] = useState<ItineraryRecord[]>([]);
-  const [selected, setSelected] = useState<ItineraryRecord | null>(null);
+  const navigate = useNavigate();
+  const [local, setLocal] = useState<ItineraryRecord[]>([]);
+  const [rows, setRows] = useState<PublishedRow[]>([]);
+  const [state, setState] = useState<"loading"|"ready"|"offline">("loading");
+  const [refreshKey, refresh] = useState(0);
+  const packages = useMemo(()=>libraryItems(rows,local),[rows,local]);
+  const [selected, setSelected] = useState<LibraryItem | null>(null);
   const [bannerUrl, setBannerUrl] = useState("");
   const [search, setSearch] = useState("");
 
   useEffect(() => {
     let active = true;
-    const refresh = () => {
-      void listItineraries()
-        .then((items) => {
-          if (active) setPackages(items.filter((item) => item.portalPublication?.status === "published" || item.status === "Published"));
-        })
-        .catch((error: unknown) => {
-          if (active) toast.error(error instanceof Error ? error.message : "Could not load saved brochure itineraries.");
-        });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    return () => { active = false; window.removeEventListener("focus", refresh); };
-  }, []);
+    setState("loading");
+    setRows([]);
+    void listItineraries().then(items=>{ if(active) setLocal(items); })
+      .catch(()=>{ if(active) toast.error("Could not load local drafts."); });
+    void readCatalogue(async after_id=>{
+      const {data,error} = await supabase.rpc("crm_published_brochures" as never,{after_id} as never);
+      if(error) throw error;
+      return data as unknown as PublishedRow[];
+    }).then(items=>{
+      if(active) { setRows(items); setState("ready"); }
+    }).catch(()=>{ if(active) setState("offline"); });
+    const reload = () => refresh(k=>k+1);
+    window.addEventListener("focus",reload);
+    return () => { active=false; window.removeEventListener("focus",reload); };
+  },[refreshKey]);
+
+  const edit = async (item:LibraryItem) => {
+    try {
+      if(item.remote) {
+        const row = item.remote;
+        const existing = (await listItineraries()).find(r=>r.id===row.itinerary_id);
+        if(existing) {
+          if(existing.programmeId!==row.programme_id || existing.portalPublication?.packageId!==row.id ||
+            existing.portalPublication.revision!==row.current_revision)
+            return toast.error("A different local copy exists. Review it in Itinerary Master before editing.");
+          if(existing.status!=="Published") toast.info("Opening your existing local draft.");
+        } else {
+          const draft = publishedCopy(row);
+          if(!draft.id || !draft.days.length || !draft.route || !draft.routingFingerprint)
+            return toast.error("Incomplete published data. Open the original itinerary to edit.");
+          if(!window.confirm("Create an editable draft from public content? Review day details and recheck linked pricing and banner before publishing. Private costing fields are not restored.")) return;
+          const url = bannerUrlFor(row);
+          let restored = false;
+          if(url) {
+            try {
+              const response = await fetch(url,{credentials:"omit",referrerPolicy:"no-referrer"});
+              if(!response.ok) throw new Error();
+              const file = await response.blob();
+              if(!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error();
+              const assetKey = crypto.randomUUID();
+              await saveItineraryBanner(assetKey,file);
+              draft.banner={assetKey,name:"banner."+file.type.split("/")[1],type:file.type,size:file.size};
+              restored=true;
+            } catch { /* Keep the draft editable without a banner. */ }
+          }
+          if(!restored) toast.info("Re-upload the package banner before publishing.");
+          await addPortalDraft({...draft,status:"Draft",updatedAt:new Date().toISOString()});
+        }
+      }
+      setSelected(null);
+      await navigate({to:"/brochures/itineraries",search:{itineraryId:item.id,view:"plan"}});
+    } catch { toast.error("Cannot open this draft. Refresh and check local storage."); }
+  };
 
   useEffect(() => {
     let active = true;
     let objectUrl = "";
-    setBannerUrl("");
+    setBannerUrl(selected?.remote ? bannerUrlFor(selected.remote) : "");
     if (selected?.banner?.assetKey) {
       void getItineraryBanner(selected.banner.assetKey).then((file) => {
         if (!active || !file) return;
@@ -53,7 +100,7 @@ export function PublishedItineraryLibrary({
       }).catch(() => undefined);
     }
     return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [selected?.id, selected?.banner?.assetKey]);
+  }, [selected]);
 
   const matching = useMemo(() => {
     const needle = search.trim().toLocaleLowerCase();
@@ -62,7 +109,13 @@ export function PublishedItineraryLibrary({
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [packages, search]);
 
-  const previewPdf = async (item: ItineraryRecord) => {
+  const pdfSource = (item:LibraryItem) => !item.remote ? item : local.find(copy =>
+    copy.id===item.id && copy.programmeId===item.programmeId && copy.status==="Published" &&
+    copy.portalPublication?.packageId===item.remote?.id &&
+    copy.portalPublication?.revision===item.remote?.current_revision);
+  const previewPdf = async (entry: LibraryItem) => {
+    const item = pdfSource(entry);
+    if(!item) return toast.error("Original PDF source unavailable in this browser.");
     // Start tab creation synchronously to prevent browser popup blocking.
     const tab = window.open("about:blank", "_blank");
     if (!tab) return toast.error("Please allow popups to preview the brochure PDF.");
@@ -86,9 +139,10 @@ export function PublishedItineraryLibrary({
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="font-semibold">Published Itinerary Brochures</h2>
-            <p className="text-xs text-muted-foreground">Preview and edit complete brochure content. Portal updates retain the same package ID.</p>
+            <p className="text-xs text-muted-foreground">{state==="ready" ? "Live records from Portal · Local drafts are listed separately." : state==="loading" ? "Checking Portal…" : "Portal unavailable. Local copies only. Live status unknown."}</p>
           </div>
-          <Badge variant="secondary">{matching.length} packages</Badge>
+          <Button variant="outline" size="sm" onClick={()=>refresh(k=>k+1)}>Refresh</Button>
+          <Badge variant="secondary">{matching.length} entries</Badge>
         </div>
         <input
           className="mb-3 h-9 w-full rounded-md border border-input px-3 text-sm"
@@ -98,33 +152,36 @@ export function PublishedItineraryLibrary({
         />
         {matching.length ? <div className="space-y-2">
           {matching.map((item) => (
-            <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
+            <div key={item.remote?.id || "local-"+item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm">
               <div className="min-w-0 flex-1">
                 <div className="font-semibold">{item.title || item.programmeName || "Untitled brochure"}</div>
                 <p className="text-xs text-muted-foreground">{item.code || item.programmeCode || "Code pending"} · {item.daysCount ?? item.days.length} Days / {item.nights ?? "?"} Nights · {item.programmeName}</p>
-                <p className="mt-1 text-xs">{item.status === "Published" ? "Portal live" : "Portal live · unsent draft edits"}{item.portalPublication ? ` · Revision ${item.portalPublication.revision}` : ""}</p>
+                <p className="mt-1 text-xs">{item.remote ? "Portal live" : item.status==="Published" ? "Local copy · unverified" : "Local draft · unsent edits"}{item.portalPublication ? ` · Revision ${item.portalPublication.revision}` : ""}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => setSelected(item)}><Eye className="mr-1 h-4 w-4" />Details</Button>
-                <Button size="sm" variant="outline" onClick={() => void previewPdf(item)}><FileText className="mr-1 h-4 w-4" />Preview PDF</Button>
-                <Link to="/brochures/itineraries" search={{ itineraryId: item.id, view: "plan" } as never}>
-                  <Button size="sm"><Pencil className="mr-1 h-4 w-4" />Edit</Button>
-                </Link>
+                <Button size="sm" variant="outline" onClick={() => setSelected(item)}><Eye className="mr-1 h-4 w-4" />{item.remote ? "Preview & prices" : "Details"}</Button>
+                {pdfSource(item) && <Button size="sm" variant="outline" onClick={() => void previewPdf(item)}><FileText className="mr-1 h-4 w-4" />Preview PDF</Button>}
+                <Button size="sm" onClick={()=>void edit(item)}><Pencil className="mr-1 h-4 w-4" />Edit</Button>
               </div>
             </div>
           ))}
-        </div> : <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">No published itinerary brochure is stored in this browser yet. Finalize and link a Brochure Costing, obtain independent approval, then Push to Portal.</p>}
-        <p className="mt-2 text-[11px] text-muted-foreground">Entries are read from this browser's saved itinerary database. Viewing a brochure never publishes or changes pricing.</p>
+        </div> : <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">{state==="loading" ? "Loading…" : state==="offline" ? "Cannot confirm published packages. Retry Refresh." : "No matching brochures."}</p>}
+        <p className="mt-2 text-[11px] text-muted-foreground">Viewing a brochure never publishes or changes pricing.</p>
       </Card>
       <Dialog open={Boolean(selected)} onOpenChange={(open) => { if (!open) setSelected(null); }}>
         <DialogContent className="max-h-[90vh] w-[95vw] max-w-4xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{selected?.title || "Saved itinerary brochure"}</DialogTitle>
-            <DialogDescription>{selected?.code || selected?.programmeCode || ""} · Full saved itinerary preview</DialogDescription>
+            <DialogDescription>{selected?.code || selected?.programmeCode || ""} · Itinerary preview</DialogDescription>
           </DialogHeader>
           {selected && <div className="space-y-4 text-sm">
             {bannerUrl && <img src={bannerUrl} alt={selected.title + " banner"} className="max-h-60 w-full rounded-md object-cover" />}
             <p><strong>Programme:</strong> {selected.programmeName}</p>
+            {selected.remote && <section><h3 className="font-semibold">Published rates per person</h3>
+              {!selected.remote.prices.length && <p>Prices unavailable for this revision.</p>}
+              <div className="max-h-56 overflow-auto">{selected.remote.prices.map((p,i)=>
+                <p key={i} className="border-b py-1">{p.pax} pax · {p.hotel} ({p.option}) · {p.vehicle} · {p.occupancy} · {p.from} – {p.till} · <strong>{p.currency} {p.amount.toLocaleString("en-IN")}</strong></p>)}</div>
+            </section>}
             <p><strong>Route:</strong> {selected.route || "Not entered"}</p>
             <section><h3 className="font-semibold">Overview</h3><p className="whitespace-pre-wrap">{selected.overview || "Not added"}</p></section>
             <section>
@@ -143,10 +200,8 @@ export function PublishedItineraryLibrary({
               <section key={key}><h3 className="font-semibold capitalize">{key}</h3><ul className="list-disc space-y-1 pl-5">{selected[key].map((line, i) => <li key={i} className="whitespace-pre-wrap">{line}</li>)}</ul></section>
             ))}
             <div className="flex justify-end gap-2 border-t pt-3">
-              <Button variant="outline" onClick={() => void previewPdf(selected)}>Preview Customer PDF</Button>
-              <Link to="/brochures/itineraries" search={{ itineraryId: selected.id, view: "plan" } as never}>
-                <Button onClick={() => setSelected(null)}>Edit Brochure</Button>
-              </Link>
+              {pdfSource(selected) && <Button variant="outline" onClick={() => void previewPdf(selected)}>Preview Customer PDF</Button>}
+              <Button onClick={()=>void edit(selected)}>Edit Brochure</Button>
             </div>
           </div>}
         </DialogContent>
