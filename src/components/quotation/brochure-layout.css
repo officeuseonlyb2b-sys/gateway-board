@@ -1,0 +1,60 @@
+.brochure-routing {
+  container-type: inline-size;
+}
+
+@container (max-width: 1120px) {
+  .brochure-routing > table,
+  .brochure-routing > table > tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .brochure-routing > table > thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .brochure-routing > table > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 6px;
+    align-items: start;
+  }
+  .brochure-routing > table > tbody > tr > td {
+    min-width: 0;
+    width: auto;
+    overflow-wrap: anywhere;
+  }
+  .brochure-routing > table > tbody > tr > td[colspan] {
+    grid-column: 1 / -1;
+  }
+  .brochure-routing td[data-field]::before {
+    content: attr(data-field);
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--muted-foreground);
+    margin-bottom: 4px;
+  }
+}
+@container (max-width: 560px) {
+  .brochure-routing > table > tbody > tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 380px) {
+  .brochure-routing > table > tbody > tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.brochure-builder input[type="number"] {
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+  appearance: textfield;
+}
+.brochure-builder input[type="number"]::-webkit-inner-spin-button,
+.brochure-builder input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+}
