@@ -19,6 +19,7 @@ import {
   hotelsGst,
   accommodationNightDate,
   computeMealDays,
+  calculateMealCostingRows,
   dynamicAccommodationBreakdown,
   isSplitAccommodation,
 } from "./calc";
@@ -914,6 +915,7 @@ export function buildRateSheet(
   lines: TransportLine[],
 ): RateSheetGroup[] {
   const initialScope = getQuotationScope(draft.query_for, draft.commercial_mode);
+  if (draft.query_type === "Brochure" && draft.has_dates !== false && initialScope.mealsPart && calculateMealCostingRows(draft, d, opt.key).some((row) => row.rate_unavailable)) return [];
   if (
     draft.query_type === "Brochure" &&
     draft.has_dates === false &&
@@ -933,6 +935,7 @@ export function buildRateSheet(
         start_date: scenario.validity_from,
         routing: draft.routing.map((day) => ({ ...day, date: "" })),
       };
+      if (initialScope.mealsPart && calculateMealCostingRows(datedDraft, d, opt.key).some((row) => row.rate_unavailable)) return [];
       return buildRateSheet(datedDraft, d, opt, lines).map((group) => ({
         ...group,
         rows: group.rows.map((row) => ({

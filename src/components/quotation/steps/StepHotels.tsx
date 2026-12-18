@@ -454,8 +454,7 @@ export function Step15({ draft, set }: StepProps) {
                         <th className="p-3 text-right">SGL</th>
                         <th className="p-3 text-right">DBL</th>
                         <th className="p-3 text-right">TRP</th>
-                        <th className="p-3 text-right">Extra Bed</th>
-                        <th className="p-3 text-right">Child</th>
+                        <th className="p-3 text-right">Quad</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -481,12 +480,12 @@ export function Step15({ draft, set }: StepProps) {
                             selection?.no_hotel ? "__no_hotel__" : dayZero ? "__no_stay__" : "");
                         const bandNight = previewedBandCosting?.nights.find((night) => night.day.day === day.day);
                         const sellingValidityResolution = selection?.hotel_id && isNight && draft.has_dates === false
-                          ? brochureRateForNight(draft, selection.hotel_id, day, draft.routing.indexOf(day), d.brochure_hotel_rates)
+                          ? brochureRateForNight(draft, selection.hotel_id, day, draft.routing.indexOf(day), d.brochure_hotel_rates, d.hotels.find((hotel) => hotel.id === selection.hotel_id)?.hotel_type?.startsWith("Wildlife") ?? false)
                           : undefined;
                         const resolution = selection?.hotel_id && isNight
                           ? draft.has_dates === false
                             ? previewedBrochureScenario ? bandNight?.resolution : sellingValidityResolution
-                            : brochureRateForNight(draft, selection.hotel_id, day, draft.routing.indexOf(day), d.brochure_hotel_rates)
+                            : brochureRateForNight(draft, selection.hotel_id, day, draft.routing.indexOf(day), d.brochure_hotel_rates, d.hotels.find((hotel) => hotel.id === selection.hotel_id)?.hotel_type?.startsWith("Wildlife") ?? false)
                           : undefined;
                         const hasRateInAnyBand = Boolean(selection?.hotel_id && brochureDateScenarios.some((scenario) =>
                           scenario.options[activeOption.key]?.nights.some((night) =>
@@ -559,12 +558,12 @@ export function Step15({ draft, set }: StepProps) {
                                   ? rateMessage || "Brochure Rate Not Configured"
                                   : "No room charge"}
                             </td>
-                            {(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => (
+                            {(["single", "double", "triple", "quad"] as const).map((field) => (
                               <td key={field} className="p-3 text-right tabular-nums">
                                 {isNight && selection?.no_hotel
                                   ? "—"
                                   : displayedRate && brochureFieldAvailable(displayedRate, field)
-                                    ? <><div>{inr(displayedRate[field])}</div><div className="text-[9px] text-muted-foreground">{brochurePriceBasisLabel(displayedRate.pricing_basis[field])}</div></>
+                                    ? <><div>{inr(displayedRate[field] ?? 0)}</div><div className="text-[9px] text-muted-foreground">{brochurePriceBasisLabel(displayedRate.pricing_basis[field])}</div></>
                                     : displayedRate ? "Unavailable" : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                       ? "Select a date band"
                                     : isNight && selection?.hotel_id
@@ -590,13 +589,13 @@ export function Step15({ draft, set }: StepProps) {
                 <Card className="overflow-hidden">
                   <div className="border-b px-4 py-3 text-sm font-semibold">Option {activeOption.key} · Total Night-wise Accommodation</div>
                   <p className="px-4 py-2 text-[10px] text-muted-foreground">
-                    Occupancy rows are alternatives, not additive. Extra Bed is charged only as the configured fourth-bed add-on; Child is charged per configured child and does not add another room rate.
+                    Occupancy rows are alternatives, not additive. Quad is independently configured; child charges apply only to configured children.
                   </p>
                   <p className="px-4 pb-2 text-[10px] text-muted-foreground">GST on markup is shown as a subset of Total GST and is not added a second time.</p>
                   <div className="overflow-x-auto">
                     <table className="w-full min-w-[850px] text-xs">
                       <thead className="bg-muted/30"><tr><th className="p-2 text-left">Rate / saved unit</th><th className="p-2 text-right">Total Base Rate</th><th className="p-2 text-right">Total GST (Base + Markup)</th><th className="p-2 text-right">Markup</th><th className="p-2 text-right">GST on markup (included above)</th><th className="p-2 text-right">Final Accommodation Selling Total</th><th className="p-2 text-right">Final PP / unit</th></tr></thead>
-                      <tbody>{brochureSummaryRows.map((row) => <tr key={row.key} className="border-t"><td className="p-2 font-medium">{row.label}<div className="text-[9px] font-normal text-muted-foreground">{row.rate_basis_label}</div></td><td className="p-2 text-right">{row.incomplete ? "Incomplete · Rate Not Configured" : inr(row.base_total)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.gst)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.markup)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.gst_on_markup)}</td><td className="p-2 text-right font-semibold">{row.incomplete ? "—" : inr(row.final_total)}</td><td className="p-2 text-right font-semibold">{row.incomplete ? "—" : inr(row.final_per_person ?? row.final_per_unit ?? 0)}</td></tr>)}</tbody>
+                      <tbody>{brochureSummaryRows.map((row) => <tr key={row.key} className="border-t"><td className="p-2 font-medium">{row.label}<div className="text-[9px] font-normal text-muted-foreground">{row.rate_basis_label}</div></td><td className="p-2 text-right">{row.incomplete ? "Incomplete · Rate Not Configured" : inr(row.base_total ?? 0)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.gst ?? 0)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.markup ?? 0)}</td><td className="p-2 text-right">{row.incomplete ? "—" : inr(row.gst_on_markup ?? 0)}</td><td className="p-2 text-right font-semibold">{row.incomplete ? "—" : inr(row.final_total ?? 0)}</td><td className="p-2 text-right font-semibold">{row.incomplete ? "—" : inr(row.final_per_person ?? row.final_per_unit ?? 0)}</td></tr>)}</tbody>
                     </table>
                   </div>
                 </Card>
@@ -604,7 +603,7 @@ export function Step15({ draft, set }: StepProps) {
                   <div className="border-b px-4 py-3 text-sm font-semibold">Pax-wise Accommodation Costing · Option {activeOption.key}</div>
                   <div className="max-h-[420px] overflow-auto">
                     <table className="w-full min-w-[700px] text-xs">
-                      <thead className="sticky top-0 bg-muted/90"><tr><th className="p-2 text-left">Pax</th><th className="p-2 text-right">Single PP</th><th className="p-2 text-right">Double PP</th><th className="p-2 text-right">Triple PP</th><th className="p-2 text-right">Quad / Extra Bed PP</th></tr></thead>
+                      <thead className="sticky top-0 bg-muted/90"><tr><th className="p-2 text-left">Pax</th><th className="p-2 text-right">Single PP</th><th className="p-2 text-right">Double PP</th><th className="p-2 text-right">Triple PP</th><th className="p-2 text-right">Quad PP</th></tr></thead>
                       <tbody>{paxRows.map((pax) => <tr key={pax} className="border-t"><td className="p-2 font-medium">{pax}</td>{(["single", "double", "triple", "quad"] as const).map((occupancy) => <td key={occupancy} className="p-2 text-right">{paxAccommodation(pax, occupancy) === undefined ? "Brochure Rate Not Configured" : inr(paxAccommodation(pax, occupancy)!)}</td>)}</tr>)}</tbody>
                     </table>
                   </div>
@@ -648,7 +647,6 @@ export function Step15({ draft, set }: StepProps) {
                       { key: "double", label: "Double (DBL)", totals: bandSummaryByKey.get("double") },
                       { key: "triple", label: "Triple (TRP)", totals: bandSummaryByKey.get("triple") },
                       { key: "quad", label: "Quad occupancy", totals: bandQuadTotals },
-                      { key: "extra_bed", label: "Extra Bed add-on", totals: bandSummaryByKey.get("extra_bed") },
                       { key: "child", label: "Child add-on", totals: bandSummaryByKey.get("child") },
                     ];
                     return (
@@ -659,11 +657,11 @@ export function Step15({ draft, set }: StepProps) {
                         </div>
                         <div className="overflow-x-auto">
                           <table className="w-full min-w-[900px] text-xs">
-                            <thead className="bg-muted/30"><tr><th className="p-2 text-left">Night</th><th className="p-2 text-left">City / Hotel</th><th className="p-2 text-right">SGL</th><th className="p-2 text-right">DBL</th><th className="p-2 text-right">TRP</th><th className="p-2 text-right">Extra Bed</th><th className="p-2 text-right">Child</th></tr></thead>
+                            <thead className="bg-muted/30"><tr><th className="p-2 text-left">Night</th><th className="p-2 text-left">City / Hotel</th><th className="p-2 text-right">SGL</th><th className="p-2 text-right">DBL</th><th className="p-2 text-right">TRP</th><th className="p-2 text-right">Quad</th></tr></thead>
                             <tbody>{costing.nights.map((night) => {
                               if (night.resolution.status !== "covered") return null;
                               const rate = night.resolution.rate;
-                              return <tr key={night.day.day} className="border-t"><td className="p-2">{night.day.day === 0 ? "Day 0" : `Day ${night.day.day}`}</td><td className="p-2">{night.day.to_city || night.hotelName} · {night.hotelName}</td>{(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => <td key={field} className="p-2 text-right">{brochureFieldAvailable(rate, field) ? inr(rate[field]) : "Unavailable"}</td>)}</tr>;
+                              return <tr key={night.day.day} className="border-t"><td className="p-2">{night.day.day === 0 ? "Day 0" : `Day ${night.day.day}`}</td><td className="p-2">{night.day.to_city || night.hotelName} · {night.hotelName}</td>{(["single", "double", "triple", "quad"] as const).map((field) => <td key={field} className="p-2 text-right">{brochureFieldAvailable(rate, field) ? inr(rate[field] ?? 0) : "Unavailable"}</td>)}</tr>;
                             })}</tbody>
                           </table>
                         </div>
@@ -675,10 +673,10 @@ export function Step15({ draft, set }: StepProps) {
                         </div>
                         <div className="rounded border bg-slate-50 p-2 text-xs">
                           <div className="font-medium">Independent add-on totals</div>
-                          {bandSummaryRows.filter((row) => row.key === "extra_bed" || row.key === "child").map((row) => (
+                          {bandSummaryRows.filter((row) => row.key === "child").map((row) => (
                             <div key={row.key} className="mt-1 flex flex-wrap justify-between gap-2">
                               <span>{row.label} · {row.rate_basis_label}</span>
-                              <span>{row.incomplete ? "Incomplete · Rate Not Configured" : `Base ${inr(row.base_total)} · Final ${inr(row.final_total)} · Per unit ${inr(row.final_per_unit ?? row.final_per_person ?? 0)}`}</span>
+                              <span>{row.incomplete ? "Incomplete · Rate Not Configured" : `Base ${inr(row.base_total ?? 0)} · Final ${inr(row.final_total ?? 0)} · Per unit ${inr(row.final_per_unit ?? row.final_per_person ?? 0)}`}</span>
                             </div>
                           ))}
                         </div>
@@ -3238,7 +3236,7 @@ export function OptionDynamicPreview({
                     {row.missing ? "—" : inr(row.net)}
                   </td>
                   <td className="py-1.5 text-right tabular-nums">
-                    {row.missing ? "—" : inr(row.gst)}
+                    {row.missing ? "—" : inr(row.gst ?? 0)}
                   </td>
                   <td className="py-1.5 text-right tabular-nums font-medium">
                     {row.missing ? "No rate" : inr(row.net + row.gst)}

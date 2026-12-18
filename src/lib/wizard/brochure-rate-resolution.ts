@@ -77,7 +77,7 @@ export function brochureRateResolutionMessage(
     return "Legacy Full Programme amount is not used for per-night costing. Confirm and change its basis to Per Night in Hotel Master.";
   }
   if (resolution.status === "unverified_pricing_basis") {
-    return "The SGL/DBL/TRP/Extra Bed/Child unit basis is unverified. Confirm each field's per-room, per-person, add-on or per-child basis in Hotel Master before costing.";
+    return "The SGL/DBL/TRP/Quad unit basis is unverified. Confirm each field's per-room, per-person, add-on or per-child basis in Hotel Master before costing.";
   }
   if (resolution.status === "unverified_season") {
     return "This legacy Brochure rate has no verified season/category. Confirm its Season / Rate Category in Hotel Master before automatic costing.";
@@ -95,7 +95,7 @@ export function brochureRateResolutionMessage(
     const periods = resolution.periods
       .map(
         ({ rate, from, to }) =>
-          `${from}–${to} (SGL ${rate.single}, DBL ${rate.double}, TRP ${rate.triple}, Extra Bed ${rate.extra_bed}, Child ${rate.child})`,
+          `${from}–${to} (SGL ${rate.single}, DBL ${rate.double}, TRP ${rate.triple}, Quad ${rate.quad ?? "not configured"}, Child ${rate.child})`,
       )
       .join("; ");
     return `The selling period spans distinct Brochure Rate periods: ${periods}.${uncovered} A single package price cannot be published across these different rates.`;

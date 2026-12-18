@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -21,10 +22,11 @@ import {
   isSelectedLandServiceValid,
   landDayContext,
 } from "@/lib/wizard/land-eligibility";
-import { uid, dayDestInfo, type StepProps } from "../shared";
+import { uid, type StepProps } from "../shared";
 
 export function Step11({ draft, set }: StepProps) {
   const d = useDB();
+  const isBrochure = draft.query_type === "Brochure";
   const traveler = draft.traveler_type ?? "indian";
   const pax = effectivePaxForPricing(draft);
   const costingPaxValues = getCostingPaxValues(draft);
@@ -133,16 +135,17 @@ export function Step11({ draft, set }: StepProps) {
   };
 
   const perDayGroups = (r: (typeof draft.routing)[number]): RowGroup[] => {
-    const { names } = dayDestInfo(r, d.cities);
-
-    return names.map((n) => ({
-      cityName: n,
-
-      activities: eligibleActivitiesForDay(draft, r, d).filter((a) => {
-        const destName = d.activity_destinations.find((x) => x.id === a.destination_id)?.name;
-        return destName === n;
-      }),
-    }));
+    const eligible = eligibleActivitiesForDay(draft, r, d);
+    // Group by each eligible activity's actual destination, not the routing
+    // "to" list: origin/intermediate-city activities were hidden after adding.
+    const byCity = new Map<string, RowGroup>();
+    for (const activity of eligible) {
+      const cityName = d.activity_destinations.find((city) => city.id === activity.destination_id)?.name || "Unassigned";
+      const group = byCity.get(cityName) ?? { cityName, activities: [] };
+      group.activities.push(activity);
+      byCity.set(cityName, group);
+    }
+    return [...byCity.values()];
   };
 
   /*
@@ -170,9 +173,9 @@ export function Step11({ draft, set }: StepProps) {
     )
     .map((line) => {
       const activity = d.activities.find((candidate) => candidate.id === line.activity_id);
-      return activity ? { activity } : null;
+      return activity ? { activity, lineId: line.id } : null;
     })
-    .filter(Boolean) as Array<{ activity: (typeof d.activities)[number] }>;
+    .filter(Boolean) as Array<{ activity: (typeof d.activities)[number]; lineId: string }>;
 
   const selectableCount = draft.routing.reduce(
     (total, routingDay) =>
@@ -234,6 +237,8 @@ export function Step11({ draft, set }: StepProps) {
               }`;
 
               const groups = perDayGroups(r);
+              const brochureChoices = (r.is_day_zero || r.day === 0) && landDayContext(draft, r, d).selectedTours.length === 0
+                ? eligibleActivitiesForExplicitDayZero(r, d) : eligibleActivitiesForDay(draft, r, d);
 
               const hasAny = groups.some((g) =>
                 g.activities.some((activity) => findLine(activity.id, r.day)),
@@ -249,7 +254,24 @@ export function Step11({ draft, set }: StepProps) {
                   </td>
 
                   <td className="p-2">
-                    {!hasAny ? (
+                    {isBrochure ? (
+                      <div className="divide-y">
+                        {brochureChoices.length === 0 && <div className="py-2 text-muted-foreground">No eligible activities for this day.</div>}
+                        {brochureChoices.map((activity) => {
+                          const line = findLine(activity.id, r.day);
+                          const pricing = slabRate(activity);
+                          const city = d.activity_destinations.find((item) => item.id === activity.destination_id)?.name;
+                          return <div key={activity.id} className="flex flex-wrap items-center gap-3 py-2">
+                            <label className="flex min-w-[250px] flex-1 items-center gap-2">
+                              <Checkbox checked={Boolean(line)} onCheckedChange={() => toggle(activity, r.day)} aria-label={`Select ${activity.activity_name} on Day ${r.day}`} />
+                              <span><span className="block text-[10px] text-muted-foreground">{city}</span>{activity.activity_name}</span>
+                            </label>
+                            <span className="text-right tabular-nums">{inr(pricing.rate)} <span className="text-[10px] text-muted-foreground">{pricing.isSlab ? "/group" : activity.pricing_type === "per_person" ? "/person" : "/group"}</span></span>
+                            {line && <div className="flex gap-1 rounded border p-0.5">{(["included", "optional"] as const).map((status) => <button key={status} type="button" className={cn("rounded px-2 py-1 capitalize", (line.inclusion_status ?? "included") === status && "bg-primary text-primary-foreground")} onClick={() => set({ activities: draft.activities.map((item) => item.id === line.id ? { ...item, inclusion_status: status } : item) })}>{status}</button>)}</div>}
+                          </div>;
+                        })}
+                      </div>
+                    ) : !hasAny ? (
                       <div className="space-y-2">
                         <div className="text-[11px] text-muted-foreground italic">
                           {r.is_day_zero || r.day === 0
@@ -599,8 +621,8 @@ export function Step11({ draft, set }: StepProps) {
                 <tr>
                   <th className="text-left p-2 w-[110px]">Person Range</th>
 
-                  {selectedActivities.map(({ activity }) => (
-                    <th key={activity.id} className="text-right p-2 truncate">
+                  {selectedActivities.map(({ activity, lineId }) => (
+                    <th key={lineId} className="text-right p-2 truncate">
                       {activity.activity_name}
                     </th>
                   ))}

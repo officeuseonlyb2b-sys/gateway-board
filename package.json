@@ -26,6 +26,7 @@
     "test:brochure-routings": "node scripts/test-brochure-routing-registry.mjs",
     "test:brochure-rate-excel": "node scripts/test-brochure-rate-excel.mjs",
     "test:brochure-season-rates": "node scripts/test-brochure-season-rates.mjs",
+    "test:brochure-corrections": "node scripts/test-brochure-correction-sheet.mjs",
     "test:tour-master": "node scripts/test-tour-master.mjs",
     "test:brochure-snapshot-storage": "node scripts/test-brochure-snapshot-storage.mjs",
     "test:brochure-hotel-selection": "node scripts/test-brochure-hotel-selection.mjs",

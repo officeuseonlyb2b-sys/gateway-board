@@ -340,7 +340,7 @@ export function StepMeals({ draft, set }: StepProps) {
         source: "hotel",
         hotel_id: id,
         label: hotel?.name || "Hotel",
-        per_person_rate: meal === "lunch" ? (plan?.lunch_rate ?? 0) : (plan?.dinner_rate ?? 0),
+        per_person_rate: draft.query_type === "Brochure" ? undefined : meal === "lunch" ? (plan?.lunch_rate ?? 0) : (plan?.dinner_rate ?? 0),
       });
     };
     return (
@@ -441,22 +441,22 @@ export function StepMeals({ draft, set }: StepProps) {
               {items.map((item) => {
                 const rowCommercial = hotelMealCommercials(draft, item.total);
                 return (
-                  <tr key={`${item.day}-${item.city_id}-${item.meal}`} className="border-t">
+                  <tr key={`${item.day}-${item.city_id}-${item.meal_type}`} className="border-t">
                     <td className="p-2">{item.day}</td>
                     <td className="p-2">{item.date}</td>
                     <td className="p-2">{item.city}</td>
                     <td className="p-2">{item.venue}</td>
                     <td className="p-2">{item.type}</td>
-                    <td className="p-2 text-right">{item.status === "hotel_plan" ? "—" : inr(item.per_person)}</td>
+                    <td className="p-2 text-right">{item.rate_unavailable ? "Brochure rate not configured / varies by dates" : item.status === "hotel_plan" ? "—" : inr(item.per_person)}</td>
                     <td className="p-2 text-right">{item.pax}</td>
                     {optional ? (
                       <>
-                        <td className="p-2 text-right">{inr(rowCommercial.markup)}</td>
-                        <td className="p-2 text-right">{inr(rowCommercial.gst)}</td>
-                        <td className="p-2 text-right font-semibold">{inr(rowCommercial.final)}</td>
+                        <td className="p-2 text-right">{item.rate_unavailable ? "—" : inr(rowCommercial.markup)}</td>
+                        <td className="p-2 text-right">{item.rate_unavailable ? "—" : inr(rowCommercial.gst)}</td>
+                        <td className="p-2 text-right font-semibold">{item.rate_unavailable ? "Unavailable" : inr(rowCommercial.final)}</td>
                       </>
                     ) : (
-                      <td className="p-2 text-right">{item.status === "hotel_plan" ? "Included in Hotel Plan" : inr(item.total)}</td>
+                      <td className="p-2 text-right">{item.rate_unavailable ? "Unavailable" : item.status === "hotel_plan" ? "Included in Hotel Plan" : inr(item.total)}</td>
                     )}
                   </tr>
                 );

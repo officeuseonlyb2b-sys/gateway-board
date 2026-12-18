@@ -47,10 +47,15 @@ interface Props {
   onOpenChange?: (v: boolean) => void;
 }
 
-export type BrochureRateForm = Omit<BrochureHotelRateDraft, "hotel_id" | "single" | "double" | "triple" | "extra_bed" | "child"> & {
+import { brochureSeasonForRange } from "@/lib/wizard/brochure-validation";
+
+export type BrochureRateForm = Omit<BrochureHotelRateDraft, "hotel_id" | "single" | "double" | "triple" | "quad" | "extra_bed" | "child" | "lunch_rate" | "dinner_rate"> & {
   single: string;
   double: string;
   triple: string;
+  quad: string;
+  lunch_rate: string;
+  dinner_rate: string;
   extra_bed: string;
   child: string;
 };
@@ -71,6 +76,10 @@ const BROCHURE_PRICE_BASIS_CHOICES: Record<
     { value: "per_room", label: "Per room" },
     { value: "per_person", label: "Per person" },
   ],
+  quad: [
+    { value: "per_room", label: "Per room" },
+    { value: "per_person", label: "Per person" },
+  ],
   extra_bed: [
     { value: "per_add_on", label: "Per extra bed" },
     { value: "per_person", label: "Per person" },
@@ -86,7 +95,7 @@ const emptyBrochureRate = (): BrochureRateForm => ({
   rate_basis: "per_night",
   // New periods require an explicit business label. Existing records without one
   // stay distinguishable as legacy/unverified until an employee confirms them.
-  season_category: "custom",
+  season_category: undefined,
   custom_season_name: "",
   pricing_basis: { ...UNVERIFIED_BROCHURE_RATE_PRICING_BASIS },
   validity_from: "",
@@ -94,6 +103,9 @@ const emptyBrochureRate = (): BrochureRateForm => ({
   single: "",
   double: "",
   triple: "",
+  quad: "",
+  lunch_rate: "",
+  dinner_rate: "",
   extra_bed: "",
   child: "",
 });
@@ -104,9 +116,12 @@ export const brochureRateFormFromHotel = (hotelId?: string): BrochureRateForm[] 
     ...rate,
     rate_basis: rate.rate_basis ?? "full_programme",
     pricing_basis: rate.pricing_basis ?? { ...UNVERIFIED_BROCHURE_RATE_PRICING_BASIS },
-    single: String(rate.single),
-    double: String(rate.double),
-    triple: String(rate.triple),
+    single: rate.single > 0 ? String(rate.single) : "",
+    double: rate.double > 0 ? String(rate.double) : "",
+    triple: rate.triple > 0 ? String(rate.triple) : "",
+    quad: rate.quad !== undefined ? String(rate.quad) : "",
+    lunch_rate: rate.lunch_rate !== undefined ? String(rate.lunch_rate) : "",
+    dinner_rate: rate.dinner_rate !== undefined ? String(rate.dinner_rate) : "",
     extra_bed: String(rate.extra_bed),
     child: String(rate.child),
   }));
@@ -194,20 +209,23 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
     setErrors({});
 
     const activeBrochureRates = brochureRates.filter((rate) =>
-      [rate.validity_from, rate.validity_to, rate.single, rate.double, rate.triple, rate.extra_bed, rate.child]
+      [rate.validity_from, rate.validity_to, rate.single, rate.double, rate.triple, rate.quad, rate.lunch_rate, rate.dinner_rate, rate.extra_bed, rate.child]
         .some((value) => value.trim() !== ""),
     );
     if (activeBrochureRates.some((rate) =>
       !rate.validity_from || !rate.validity_to ||
-      [rate.single, rate.double, rate.triple, rate.extra_bed, rate.child]
-        .some((value) => value.trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0),
+      [rate.single, rate.double, rate.triple, rate.quad, rate.lunch_rate, rate.dinner_rate, rate.extra_bed, rate.child]
+        .some((value) => value.trim() !== "" && (!Number.isFinite(Number(value)) || Number(value) < 0)),
     )) {
-      return toast.error("Complete both validity dates and all five non-negative Brochure amounts for each period.");
+      return toast.error("Enter both validity dates and non-negative amounts for the Brochure prices you configure. Blank optional rates are allowed.");
     }
     if (activeBrochureRates.some((rate) =>
       rate.season_category === "custom" && !rate.custom_season_name?.trim(),
     )) {
       return toast.error("Enter a custom Season / Rate Category name, or select Summer, Winter, or Wildlife.");
+    }
+    if (brochureRatesEdited.current && activeBrochureRates.some((rate) => !rate.season_category && !brochureSeasonForRange(rate.validity_from, rate.validity_to, form.hotel_type?.startsWith("Wildlife") ?? false))) {
+      return toast.error("This validity spans different seasons. Split the period or choose a verified custom season.");
     }
     const brochurePeriodError = validateBrochureHotelRatePeriods(activeBrochureRates);
     if (brochurePeriodError) return toast.error(brochurePeriodError);
@@ -240,11 +258,14 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
           pricing_basis: rate.pricing_basis,
           validity_from: rate.validity_from,
           validity_to: rate.validity_to,
-          season_category: rate.season_category,
+          season_category: rate.season_category ?? brochureSeasonForRange(rate.validity_from, rate.validity_to, form.hotel_type?.startsWith("Wildlife") ?? false),
           custom_season_name: rate.custom_season_name?.trim() || undefined,
           single: Number(rate.single),
           double: Number(rate.double),
           triple: Number(rate.triple),
+          quad: rate.quad.trim() ? Number(rate.quad) : undefined,
+          lunch_rate: rate.lunch_rate.trim() ? Number(rate.lunch_rate) : undefined,
+          dinner_rate: rate.dinner_rate.trim() ? Number(rate.dinner_rate) : undefined,
           extra_bed: Number(rate.extra_bed),
           child: Number(rate.child),
         })),
@@ -465,7 +486,7 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                     >
                       <SelectTrigger className="mt-1 h-9"><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="legacy">Unknown / legacy — unverified</SelectItem>
+                        <SelectItem value="legacy">Automatic from validity</SelectItem>
                         <SelectItem value="summer">Summer Season</SelectItem>
                         <SelectItem value="winter">Winter Season</SelectItem>
                         <SelectItem value="wildlife">Wildlife Season</SelectItem>
@@ -489,7 +510,7 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                 </div>
                 {!rate.season_category && (
                   <p className="text-xs text-amber-700">
-                    Legacy rate: season is unknown. It is retained, but automatic Brochure costing will require confirmation.
+                    Detected season: {brochureSeasonForRange(rate.validity_from, rate.validity_to, form.hotel_type?.startsWith("Wildlife") ?? false) || "Select a season or enter its validity"}.
                   </p>
                 )}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -517,7 +538,7 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                   {([[
                     "single",
                     "Single (SGL)",
-                  ], ["double", "Double (DBL)"], ["triple", "Triple (TRP)"], ["extra_bed", "Extra Bed"], ["child", "Child"]] as const).map(([field, label]) => (
+                  ], ["double", "Double (DBL)"], ["triple", "Triple (TRP)"], ["quad", "Quad (optional)"]] as const).map(([field, label]) => (
                     <div key={field}>
                       <Label className="text-xs">{label}</Label>
                       <Input
@@ -532,7 +553,7 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                         ))}
                       />
                       <Select
-                        value={rate.pricing_basis[field]}
+                        value={rate.pricing_basis[field] ?? "unverified"}
                         onValueChange={(value) => updateBrochureRates((rates) => rates.map((item) =>
                           item.id === rate.id
                             ? {
@@ -558,6 +579,11 @@ export function HotelFormDialog({ trigger, hotel, open: controlledOpen, onOpenCh
                         </SelectContent>
                       </Select>
                     </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-3 border-t pt-3">
+                  {([["lunch_rate", "Brochure Lunch (₹ / person)"], ["dinner_rate", "Brochure Dinner (₹ / person)"]] as const).map(([field, label]) => (
+                    <div key={field}><Label className="text-xs">{label}</Label><Input className="mt-1" type="number" min="0" step="0.01" value={rate[field]} placeholder="Not configured" onChange={(event) => updateBrochureRates((rates) => rates.map((item) => item.id === rate.id ? { ...item, [field]: event.target.value } : item))} /></div>
                   ))}
                 </div>
               </div>

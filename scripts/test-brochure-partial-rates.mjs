@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { emptyDraft } from '../src/lib/wizard/types';
-import { buildRateSheet } from '../src/lib/wizard/costsheet';
-import { brochureAccommodationForOption, brochureAccommodationRoomSummaryRows, brochureDepartureRateScenarios } from '../src/lib/wizard/brochure-accommodation';
+import { createServer } from 'vite';
+const vite = await createServer({server:{middlewareMode:true},appType:'custom'});
+try {
+const {emptyDraft} = await vite.ssrLoadModule('/src/lib/wizard/types.ts');
+const {buildRateSheet} = await vite.ssrLoadModule('/src/lib/wizard/costsheet.ts');
+const {brochureAccommodationForOption,brochureAccommodationRoomSummaryRows,brochureDepartureRateScenarios} = await vite.ssrLoadModule('/src/lib/wizard/brochure-accommodation.ts');
 const hotel = {id:'hotel', name:'Test hotel', city_id:'g'};
 const rate = {hotel_id:hotel.id, rate_basis:'per_night', season_category:'winter',
   validity_from:'2026-10-01', validity_to:'2027-03-31',
@@ -18,8 +21,9 @@ assert.equal(cost.missing,0);
 assert.equal(cost.single,3025);
 assert.equal(cost.double,1787.5);
 const summary=brochureAccommodationRoomSummaryRows(draft,cost);
-for (const key of ['single','double','extra_bed']) assert.equal(summary.find(x=>x.key===key).incomplete,false);
-for (const key of ['child','triple']) assert.equal(summary.find(x=>x.key===key).incomplete,true);
+for (const key of ['single','double']) assert.equal(summary.find(x=>x.key===key).incomplete,false);
+assert.equal(summary.find(x=>x.key==='triple').incomplete,true);
+assert.ok(!summary.some(x=>x.key==='extra_bed' || x.key==='child'), 'Extra bed is not a Brochure charge; children absent from this draft.');
 const rows=(d,source=db,o=option)=>buildRateSheet(d,source,o,d.transport).flatMap(g=>g.rows);
 const [row]=rows(draft);
 assert.ok(row.transport>0 && row.pkg_double>row.transport);
@@ -40,3 +44,5 @@ const split=brochureDepartureRateScenarios({...draft,brochure_validity_till:'202
 assert.deepEqual(split.map(b=>[b.validity_from,b.options.A.single]),[['2027-01-01',3025],['2027-04-01',4100]]);
 assert.equal(rows({...draft,children:[{age:7}]})[0].unavailableRooms.length,4);
 console.log('PASS partial rates, independent transport, own stay, gaps, seasons and children');
+
+} finally { await vite.close(); }

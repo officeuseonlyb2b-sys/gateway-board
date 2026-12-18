@@ -626,6 +626,8 @@ export function guideConfiguredLanguages(
 
 export interface TravelOption {
   id: string;
+  /** Brochure arrival/departure gateways (CRM city names). Empty means not configured. */
+  available_gateway_cities?: string[];
   vehicle_type: string;
   description: string;
   capacity_persons: number;
@@ -752,6 +754,7 @@ export interface BrochureHotelRatePricingBasis {
   single: BrochureRoomRateBasis;
   double: BrochureRoomRateBasis;
   triple: BrochureRoomRateBasis;
+  quad?: BrochureRoomRateBasis;
   extra_bed: BrochureAddonRateBasis;
   child: BrochureChildRateBasis;
 }
@@ -777,6 +780,10 @@ export interface BrochureHotelRate {
   single: number;
   double: number;
   triple: number;
+  /** Independently contracted quad room price; never derived from Extra Bed. */
+  quad?: number;
+  lunch_rate?: number;
+  dinner_rate?: number;
   extra_bed: number;
   child: number;
   updated_at: string;

@@ -34,6 +34,7 @@ import { NumericStepper, uid, type StepProps } from "../shared";
 
 export function Step10({ draft, set }: StepProps) {
   const d = useDB();
+  const isBrochure = draft.query_type === "Brochure";
   const [vehicleFilter, setVehicleFilter] = useState<"suitable" | "all">("suitable");
   const requestedPax = Math.max(1, effectivePaxForPricing(draft));
   const requestedRange = parsePaxRange(draft);
@@ -258,7 +259,7 @@ export function Step10({ draft, set }: StepProps) {
 
                         {option.capacity_persons ? ` · ${option.capacity_persons} seats` : ""}
 
-                        {option.rate_per_day ? ` · ${inr(option.rate_per_day)}/day` : ""}
+                        {option.rate_per_day ? ` · ${inr(option.rate_per_day)}/day` : ""}{isBrochure && option.available_gateway_cities?.length ? ` · ${option.available_gateway_cities.join(", ")}` : ""}
 
                         {used ? " (added)" : !overlapsRequest(option) ? " (outside Query pax)" : ""}
                       </SelectItem>
@@ -340,7 +341,8 @@ export function Step10({ draft, set }: StepProps) {
                           patchLine(index, {
                             travel_id: value,
 
-                            per_route_rates: existingRates.map((rate) => rate || perDay),
+                            per_route_rates: isBrochure ? Array(regularRouting.length).fill(perDay) : existingRates.map((rate) => rate || perDay),
+                            ...(isBrochure ? { total_rate: transport.rate_mode === "total" ? perDay * regularRouting.length : undefined, per_route_day_rates: {} } : {}),
 
                             rate: selected?.rate_per_day || 0,
                           });
@@ -357,7 +359,7 @@ export function Step10({ draft, set }: StepProps) {
                               value={option.id}
                               disabled={!overlapsRequest(option)}
                             >
-                              {option.vehicle_type}
+                              {option.vehicle_type}{isBrochure && option.available_gateway_cities?.length ? ` · ${option.available_gateway_cities.join(", ")}` : ""}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -391,6 +393,9 @@ export function Step10({ draft, set }: StepProps) {
                         onClick={() =>
                           patchLine(index, {
                             rate_mode: "daywise",
+                            ...(isBrochure && transport.rate_mode === "total"
+                              ? { rate_format: "per_route", days: regularRouting.length, per_route_rates: Array(regularRouting.length).fill(transport.rate || d.travel_options.find((vehicle) => vehicle.id === transport.travel_id)?.rate_per_day || 0) }
+                              : {}),
                           })
                         }
                         className={`flex-1 px-2 py-1 rounded ${
@@ -407,6 +412,7 @@ export function Step10({ draft, set }: StepProps) {
                         onClick={() =>
                           patchLine(index, {
                             rate_mode: "total",
+                            ...(isBrochure ? { total_rate: transport.total_rate ?? (transport.per_route_rates ?? Array(regularRouting.length).fill(transport.rate || 0)).reduce((sum, rate) => sum + rate, 0) } : {}),
                           })
                         }
                         className={`flex-1 px-2 py-1 rounded ${
@@ -503,10 +509,10 @@ export function Step10({ draft, set }: StepProps) {
                         const dayZero = routeItem.is_day_zero || routeItem.day === 0;
                         const regularIndex = regularIndexForDay.get(routeItem.day) ?? 0;
                         const rates =
-                          transport.per_route_rates ?? Array(regularRouting.length).fill(0);
+                          transport.per_route_rates ?? Array(regularRouting.length).fill(isBrochure ? transport.rate || d.travel_options.find((vehicle) => vehicle.id === transport.travel_id)?.rate_per_day || 0 : 0);
                         const value = dayZero
                           ? (transport.per_route_day_rates?.[routeItem.day] ?? 0)
-                          : (rates[regularIndex] ?? 0);
+                          : (rates[regularIndex] ?? (isBrochure ? transport.rate : 0) ?? 0);
 
                         const isTotalMode = transport.rate_mode === "total";
 
@@ -542,6 +548,15 @@ export function Step10({ draft, set }: StepProps) {
                                     next.push(0);
                                   }
 
+                                  if (isBrochure) {
+                                    patchLine(transportIndex, {
+                                      rate: nextRate,
+                                      rate_format: "per_route",
+                                      days: regularRouting.length,
+                                      per_route_rates: Array(regularRouting.length).fill(nextRate),
+                                    });
+                                    return;
+                                  }
                                   next[regularIndex] = nextRate;
 
                                   patchLine(transportIndex, {

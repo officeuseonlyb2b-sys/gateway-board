@@ -1,3 +1,4 @@
+import { brochureSeasonForRange } from "@/lib/wizard/brochure-validation";
 import {
   db,
   UNVERIFIED_BROCHURE_RATE_PRICING_BASIS,
@@ -60,6 +61,9 @@ export function createBrochureHotelRateDraft(hotelId: string): BrochureHotelRate
     single: 0,
     double: 0,
     triple: 0,
+    quad: undefined,
+    lunch_rate: undefined,
+    dinner_rate: undefined,
     extra_bed: 0,
     child: 0,
   };
@@ -81,11 +85,9 @@ export function brochureFieldAvailable(
   rate: BrochureHotelRate,
   field: keyof BrochureHotelRatePricingBasis | "quad",
 ): boolean {
-  if (field === "quad") {
-    return brochureFieldAvailable(rate, "triple") && brochureFieldAvailable(rate, "extra_bed");
-  }
   const unit = rate.pricing_basis?.[field];
-  if (!Number.isFinite(rate[field]) || rate[field] <= 0) return false;
+  const amount = rate[field];
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount <= 0) return false;
   if (unit === "per_person") return true;
   if (field === "child") return unit === "per_child";
   if (field === "extra_bed") return unit === "per_add_on";
@@ -93,7 +95,7 @@ export function brochureFieldAvailable(
 }
 
 export function hasBrochureRoomRate(rate: BrochureHotelRate) {
-  return (["single", "double", "triple"] as const).some(field => brochureFieldAvailable(rate, field));
+  return (["single", "double", "triple", "quad"] as const).some(field => brochureFieldAvailable(rate, field));
 }
 
 export function brochureRatePricingBasisIsVerified(
@@ -135,11 +137,7 @@ export function brochureAdultRatePerPerson(
     return rate.pricing_basis.double === "per_room" ? rate.double / 2 : rate.double;
   if (occupancy === "triple")
     return rate.pricing_basis.triple === "per_room" ? rate.triple / 3 : rate.triple;
-  const tripleRoomTotal =
-    rate.pricing_basis.triple === "per_room" ? rate.triple : rate.triple * 3;
-  // Extra Bed is one charge for the fourth bed; divide the complete room total
-  // only after applying the saved Triple basis.
-  return (tripleRoomTotal + rate.extra_bed) / 4;
+  return rate.pricing_basis.quad === "per_room" ? (rate.quad ?? 0) / 4 : (rate.quad ?? 0);
 }
 
 export function validateBrochureHotelRatePeriods(
@@ -200,12 +198,16 @@ export function resolveBrochureHotelRate(
   from: string,
   to: string,
   sourceRates: readonly BrochureHotelRate[] = listBrochureHotelRates(),
+  seasonContext?: { wildlife: boolean },
 ): BrochureRateResolution {
   if (!hotelId || !from || !to || to < from) return { status: "missing_context" };
   const rates = sourceRates
     .filter((rate) => rate.hotel_id === hotelId)
     .map((rate) => ({
       ...rate,
+      season_category: rate.season_category && (rate.season_category !== "custom" || rate.custom_season_name?.trim())
+        ? rate.season_category
+        : seasonContext ? brochureSeasonForRange(rate.validity_from, rate.validity_to, seasonContext.wildlife) : rate.season_category,
       rate_basis: rate.rate_basis ?? "full_programme",
       pricing_basis: rate.pricing_basis ?? UNVERIFIED_BROCHURE_RATE_PRICING_BASIS,
     }))
@@ -259,4 +261,18 @@ export function saveBrochureHotelRates(
   rates: BrochureHotelRateInput[],
 ): void {
   db.saveBrochureHotelRatesForHotel(hotelId, rates);
+}
+
+/** Brochure hotel meal surcharge per person, independent of normal supplier contracts. */
+export function resolveBrochureMealRate(
+  hotelId: string, from: string, till: string,
+  meal: "lunch" | "dinner", sourceRates: readonly BrochureHotelRate[],
+): number | undefined {
+  if (!hotelId || !from || !till || till < from) return undefined;
+  const relevant = sourceRates.filter((rate) => rate.hotel_id === hotelId && rate.validity_from <= till && rate.validity_to >= from);
+  if (relevant.length !== 1) return undefined;
+  const rate = relevant[0];
+  if (rate.validity_from > from || rate.validity_to < till || rate.rate_basis !== "per_night") return undefined;
+  const amount = meal === "lunch" ? rate.lunch_rate : rate.dinner_rate;
+  return typeof amount === "number" && Number.isFinite(amount) && amount >= 0 ? amount : undefined;
 }

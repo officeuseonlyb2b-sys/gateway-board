@@ -145,7 +145,8 @@ import { buildLandPart } from "@/lib/wizard/costsheet";
 import { isRoutingReady, validateQuoteForFinalization } from "@/lib/wizard/validation";
 import { withBrochureSaveStage, withVerifiedFinalPricing } from "@/lib/brochure-save-stage";
 // EMP_BROCHURE_STAGE_AND_NO_DUPLICATE_V1
-import { brochureSellingValidityError } from "@/lib/wizard/brochure-validation";
+import { BROCHURE_GATEWAYS } from "@/lib/wizard/brochure-gateways";
+import { brochureToday, brochureSeasonForRange, brochureSellingValidityError } from "@/lib/wizard/brochure-validation";
 
 import { findRatePlan, availableMealPlans } from "@/lib/wizard/rate-lookup";
 import { defaultsForCategory } from "@/lib/wizard/category-defaults";
@@ -260,17 +261,7 @@ const FLOW_GROUPS = [
 ] as const;
 
 /** Brochure departure ex-points (Ex-City list) */
-const BROCHURE_EX_CITIES = [
-  "Ex-Bhopal",
-  "Ex-Indore",
-  "Ex-Jabalpur",
-  "Ex-Gwalior",
-  "Ex-Ujjain",
-  "Ex-Delhi",
-  "Ex-Mumbai",
-  "Ex-Nagpur",
-  "Ex-Raipur",
-];
+const BROCHURE_EX_CITIES = BROCHURE_GATEWAYS.map((city) => `Ex-${city}`);
 
 const CATEGORY_TAGS = [
   "Wildlife",
@@ -1102,6 +1093,8 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
     try {
       const employee = access.employee;
       if (latest.query_type === "Brochure") {
+        const validityError = brochureSellingValidityError(latest);
+        if (validityError) throw new Error(validityError);
         if (!latest.program_id)
           throw new Error(
             "Select a canonical Programme before saving a Brochure pricing snapshot.",
@@ -3653,10 +3646,11 @@ export function CustomizedRoutingEditor({
                           value={r.travel_by || ""}
                           onValueChange={(v) =>
                             updateRow(i, {
-                              travel_by: v as RoutingDay["travel_by"],
+                              travel_by: v === "__none__" ? undefined : v as RoutingDay["travel_by"],
+                              ...(v === "__none__" ? { travel_by_detail: undefined } : {}),
                               // A mode owns its own details: never reinterpret hidden train data as a flight/bus value.
                               transport_details: {},
-                              transport_expanded: true,
+                              transport_expanded: v !== "__none__",
                             })
                           }
                         >
@@ -3664,6 +3658,7 @@ export function CustomizedRoutingEditor({
                             <SelectValue placeholder="Mode" />
                           </SelectTrigger>
                           <SelectContent>
+                            {draft.query_type === "Brochure" && <SelectItem value="__none__">— No travel mode —</SelectItem>}
                             <SelectItem value="Road">Road</SelectItem>
                             <SelectItem value="Train">Train</SelectItem>
                             <SelectItem value="Flight">Flight</SelectItem>
@@ -3960,7 +3955,14 @@ export function CustomizedRoutingEditor({
   );
 }
 
-// Per-day transport details panel – unchanged
+// Stable component identity keeps focus while the routing draft is updated.
+const DayTransportField = ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <div className="space-y-1">
+      <label className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</label>
+      {children}
+    </div>
+  );
+
 function DayTransportPanel({
   mode,
   details,
@@ -3976,64 +3978,58 @@ function DayTransportPanel({
   defaultTo?: string;
   defaultDate?: string;
 }) {
-  const F = ({ label, children }: { label: string; children: React.ReactNode }) => (
-    <div className="space-y-1">
-      <label className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</label>
-      {children}
-    </div>
-  );
   const cls = "h-8 text-xs";
 
   if (mode === "Flight") {
     return (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <F label="Airline">
+        <DayTransportField label="Airline">
           <Input
             className={cls}
             value={details.airline || ""}
             onChange={(e) => onChange({ airline: e.target.value })}
             placeholder="IndiGo"
           />
-        </F>
-        <F label="Flight Number">
+        </DayTransportField>
+        <DayTransportField label="Flight Number">
           <Input
             className={cls}
             value={details.flight_number || ""}
             onChange={(e) => onChange({ flight_number: e.target.value })}
             placeholder="6E-214"
           />
-        </F>
-        <F label="From City">
+        </DayTransportField>
+        <DayTransportField label="From City">
           <Input
             className={cls}
             value={details.from_city ?? defaultFrom ?? ""}
             onChange={(e) => onChange({ from_city: e.target.value })}
           />
-        </F>
-        <F label="To City">
+        </DayTransportField>
+        <DayTransportField label="To City">
           <Input
             className={cls}
             value={details.to_city ?? defaultTo ?? ""}
             onChange={(e) => onChange({ to_city: e.target.value })}
           />
-        </F>
-        <F label="Departure Time">
+        </DayTransportField>
+        <DayTransportField label="Departure Time">
           <Input
             type="time"
             className={cls}
             value={details.departure_time || ""}
             onChange={(e) => onChange({ departure_time: e.target.value })}
           />
-        </F>
-        <F label="Arrival Time">
+        </DayTransportField>
+        <DayTransportField label="Arrival Time">
           <Input
             type="time"
             className={cls}
             value={details.arrival_time || ""}
             onChange={(e) => onChange({ arrival_time: e.target.value })}
           />
-        </F>
-        <F label="Flight Type">
+        </DayTransportField>
+        <DayTransportField label="Flight Type">
           <div className="flex h-8 items-center gap-2">
             <Switch
               checked={!!details.is_overnight}
@@ -4043,7 +4039,7 @@ function DayTransportPanel({
               {details.is_overnight ? "Overnight Flight" : "Same Day Flight"}
             </span>
           </div>
-        </F>
+        </DayTransportField>
       </div>
     );
   }
@@ -4051,53 +4047,53 @@ function DayTransportPanel({
   if (mode === "Train") {
     return (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <F label="Train Name">
+        <DayTransportField label="Train Name">
           <Input
             className={cls}
             value={details.train_name || ""}
             onChange={(e) => onChange({ train_name: e.target.value })}
             placeholder="Vande Bharat"
           />
-        </F>
-        <F label="Train Number">
+        </DayTransportField>
+        <DayTransportField label="Train Number">
           <Input
             className={cls}
             value={details.train_number || ""}
             onChange={(e) => onChange({ train_number: e.target.value })}
             placeholder="20171"
           />
-        </F>
-        <F label="Boarding Station">
+        </DayTransportField>
+        <DayTransportField label="Boarding Station">
           <Input
             className={cls}
             value={details.boarding_station ?? defaultFrom ?? ""}
             onChange={(e) => onChange({ boarding_station: e.target.value })}
           />
-        </F>
-        <F label="Destination Station">
+        </DayTransportField>
+        <DayTransportField label="Destination Station">
           <Input
             className={cls}
             value={details.destination_station ?? defaultTo ?? ""}
             onChange={(e) => onChange({ destination_station: e.target.value })}
           />
-        </F>
-        <F label="Departure Time">
+        </DayTransportField>
+        <DayTransportField label="Departure Time">
           <Input
             type="time"
             className={cls}
             value={details.departure_time || ""}
             onChange={(e) => onChange({ departure_time: e.target.value })}
           />
-        </F>
-        <F label="Arrival Time">
+        </DayTransportField>
+        <DayTransportField label="Arrival Time">
           <Input
             type="time"
             className={cls}
             value={details.arrival_time || ""}
             onChange={(e) => onChange({ arrival_time: e.target.value })}
           />
-        </F>
-        <F label="Overnight Train">
+        </DayTransportField>
+        <DayTransportField label="Overnight Train">
           <div className="flex h-8 items-center gap-2">
             <Switch
               checked={!!details.is_overnight}
@@ -4107,7 +4103,7 @@ function DayTransportPanel({
               {details.is_overnight ? "Arrives next day" : "Same-day journey"}
             </span>
           </div>
-        </F>
+        </DayTransportField>
       </div>
     );
   }
@@ -4115,44 +4111,44 @@ function DayTransportPanel({
   if (mode === "Bus") {
     return (
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <F label="Bus Number">
+        <DayTransportField label="Bus Number">
           <Input
             className={cls}
             value={details.bus_number || ""}
             onChange={(e) => onChange({ bus_number: e.target.value })}
           />
-        </F>
-        <F label="From">
+        </DayTransportField>
+        <DayTransportField label="From">
           <Input
             className={cls}
             value={details.from_city ?? defaultFrom ?? ""}
             onChange={(e) => onChange({ from_city: e.target.value })}
           />
-        </F>
-        <F label="To">
+        </DayTransportField>
+        <DayTransportField label="To">
           <Input
             className={cls}
             value={details.to_city ?? defaultTo ?? ""}
             onChange={(e) => onChange({ to_city: e.target.value })}
           />
-        </F>
-        <F label="Departure Time">
+        </DayTransportField>
+        <DayTransportField label="Departure Time">
           <Input
             type="time"
             className={cls}
             value={details.departure_time || ""}
             onChange={(e) => onChange({ departure_time: e.target.value })}
           />
-        </F>
-        <F label="Arrival Time">
+        </DayTransportField>
+        <DayTransportField label="Arrival Time">
           <Input
             type="time"
             className={cls}
             value={details.arrival_time || ""}
             onChange={(e) => onChange({ arrival_time: e.target.value })}
           />
-        </F>
-        <F label="Overnight Bus">
+        </DayTransportField>
+        <DayTransportField label="Overnight Bus">
           <div className="flex h-8 items-center gap-2">
             <Switch
               checked={!!details.is_overnight}
@@ -4162,7 +4158,7 @@ function DayTransportPanel({
               {details.is_overnight ? "Arrives next day" : "Same-day journey"}
             </span>
           </div>
-        </F>
+        </DayTransportField>
       </div>
     );
   }
@@ -4170,7 +4166,7 @@ function DayTransportPanel({
   if (mode === "Road") {
     return (
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        <F label="Distance (km)">
+        <DayTransportField label="Distance (km)">
           <Input
             type="number"
             min={0}
@@ -4178,22 +4174,22 @@ function DayTransportPanel({
             value={details.distance_km || ""}
             onChange={(e) => onChange({ distance_km: Number(e.target.value) || 0 })}
           />
-        </F>
-        <F label="Estimated Travel Time">
+        </DayTransportField>
+        <DayTransportField label="Estimated Travel Time">
           <Input
             className={cls}
             value={details.travel_time || ""}
             onChange={(e) => onChange({ travel_time: e.target.value })}
             placeholder="e.g. 3 hr 30 min"
           />
-        </F>
-        <F label="Remarks">
+        </DayTransportField>
+        <DayTransportField label="Remarks">
           <Input
             className={cls}
             value={details.remarks || ""}
             onChange={(e) => onChange({ remarks: e.target.value })}
           />
-        </F>
+        </DayTransportField>
       </div>
     );
   }
@@ -4201,7 +4197,7 @@ function DayTransportPanel({
   if (mode === "Self Drive") {
     return (
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-        <F label="Distance (km)">
+        <DayTransportField label="Distance (km)">
           <Input
             type="number"
             min={0}
@@ -4209,22 +4205,22 @@ function DayTransportPanel({
             value={details.distance_km || ""}
             onChange={(e) => onChange({ distance_km: Number(e.target.value) || 0 })}
           />
-        </F>
-        <F label="Estimated Travel Time">
+        </DayTransportField>
+        <DayTransportField label="Estimated Travel Time">
           <Input
             className={cls}
             value={details.travel_time || ""}
             onChange={(e) => onChange({ travel_time: e.target.value })}
             placeholder="e.g. 3 hr 30 min"
           />
-        </F>
-        <F label="Remarks">
+        </DayTransportField>
+        <DayTransportField label="Remarks">
           <Input
             className={cls}
             value={details.remarks || ""}
             onChange={(e) => onChange({ remarks: e.target.value })}
           />
-        </F>
+        </DayTransportField>
       </div>
     );
   }
@@ -4232,44 +4228,44 @@ function DayTransportPanel({
   // Helicopter / Boat / Walk / Custom
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <F label="From">
+      <DayTransportField label="From">
         <Input
           className={cls}
           value={details.from_city ?? defaultFrom ?? ""}
           onChange={(e) => onChange({ from_city: e.target.value })}
         />
-      </F>
-      <F label="To">
+      </DayTransportField>
+      <DayTransportField label="To">
         <Input
           className={cls}
           value={details.to_city ?? defaultTo ?? ""}
           onChange={(e) => onChange({ to_city: e.target.value })}
         />
-      </F>
-      <F label="Departure Time">
+      </DayTransportField>
+      <DayTransportField label="Departure Time">
         <Input
           type="time"
           className={cls}
           value={details.departure_time || ""}
           onChange={(e) => onChange({ departure_time: e.target.value })}
         />
-      </F>
-      <F label="Arrival Time">
+      </DayTransportField>
+      <DayTransportField label="Arrival Time">
         <Input
           type="time"
           className={cls}
           value={details.arrival_time || ""}
           onChange={(e) => onChange({ arrival_time: e.target.value })}
         />
-      </F>
+      </DayTransportField>
       <div className="md:col-span-4">
-        <F label="Remarks">
+        <DayTransportField label="Remarks">
           <Input
             className={cls}
             value={details.remarks || ""}
             onChange={(e) => onChange({ remarks: e.target.value })}
           />
-        </F>
+        </DayTransportField>
       </div>
     </div>
   );
@@ -5774,20 +5770,35 @@ function StepDuration({ draft, set }: StepProps) {
               <Label>Valid From</Label>
               <Input
                 type="date"
+                min={brochureToday()}
                 value={draft.brochure_validity_from || ""}
-                onChange={(e) => set({ brochure_validity_from: e.target.value })}
+                onChange={(e) => {
+                  const from = e.target.value;
+                  if (from && from < brochureToday()) return;
+                  set({ brochure_validity_from: from, ...(draft.brochure_validity_till && draft.brochure_validity_till < from ? { brochure_validity_till: "" } : {}) });
+                }}
               />
             </div>
             <div>
               <Label>Valid Till</Label>
               <Input
                 type="date"
+                min={draft.brochure_validity_from && draft.brochure_validity_from > brochureToday() ? draft.brochure_validity_from : brochureToday()}
                 value={draft.brochure_validity_till || ""}
-                onChange={(e) => set({ brochure_validity_till: e.target.value })}
+                onChange={(e) => {
+                  const till = e.target.value;
+                  if (till && (till < brochureToday() || till < (draft.brochure_validity_from || ""))) return;
+                  set({ brochure_validity_till: till });
+                }}
               />
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
+            {draft.brochure_validity_from && draft.brochure_validity_till && (
+              <span className="block font-medium text-foreground">
+                Standard: {brochureSeasonForRange(draft.brochure_validity_from, draft.brochure_validity_till) ?? "Multiple seasons"} · Wildlife: {brochureSeasonForRange(draft.brochure_validity_from, draft.brochure_validity_till, true) ?? "Outside wildlife season / multiple periods"}
+              </span>
+            )}
             Programs use Day 1, Day 2… labels instead of calendar dates.
           </p>
           <RadioGroup

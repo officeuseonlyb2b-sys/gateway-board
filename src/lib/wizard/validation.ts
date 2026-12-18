@@ -2,6 +2,7 @@ import type { DB } from "@/lib/mock-store";
 import { findRatePlan } from "./rate-lookup";
 import {
   accommodationNightDate,
+  calculateMealCostingRows,
   effectivePaxForPricing,
   effectiveAccommodationPax,
   paxRangeActive,
@@ -277,6 +278,7 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
               day,
               draft.routing.indexOf(day),
               db.brochure_hotel_rates,
+              hotel.hotel_type?.startsWith("Wildlife") ?? false,
             );
         if (resolution && resolution.status !== "covered") {
           issues.push(
@@ -665,7 +667,7 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
       ? draft.scenarios.filter(
           (scenario) => !requiresAccommodation || included.has(scenario.option_key),
         )
-      : scenarioOptions.flatMap((option) => {
+      : scenarioOptions.flatMap<CostScenario>((option) => {
           if (draft.transport_options?.length) {
             return draft.transport_options.map((transport) => ({
               id: `auto-${option.key}-${transport.id}`,
@@ -711,6 +713,13 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
     );
   }
   if (draft.query_type === "Brochure") {
+    for (const option of scope.mealsPart ? scenarioOptions : []) {
+      const mealDrafts = draft.has_dates === false && scope.accommodationPart
+        ? brochureDepartureRateScenarios(draft, db).map((band) => ({ ...draft, has_dates: true, start_date: band.validity_from, routing: draft.routing.map((day) => ({ ...day, date: "" })) }))
+        : [draft];
+      const missing = mealDrafts.length > 0 && mealDrafts.every((mealDraft) => calculateMealCostingRows(mealDraft, db, option.key).some((row) => row.rate_unavailable));
+      if (missing) issues.push(issue(`BROCHURE_MEAL_RATE_${option.key}`, "blocker", "Meals", `Option ${option.key}: configured Hotel Brochure Meal rates do not cover the selected meals. Update Hotel Master or remove the meals before finalizing.`));
+    }
     const brochureRows = scenarioOptions.flatMap((option) =>
       buildRateSheet(draft, db, option, draft.transport).flatMap((group) => group.rows),
     );

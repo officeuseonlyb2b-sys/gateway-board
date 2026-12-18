@@ -57,6 +57,7 @@ try {
     id: `fixture-rate-${hotel.id}`,
     hotel_id: hotel.id,
     rate_basis: "per_night",
+    season_category: "winter",
     pricing_basis: basis,
     validity_from: from,
     validity_to: to,
@@ -169,8 +170,8 @@ try {
   const selectedWithoutRateMarkup = renderStep8([...citiesWithoutGwalior3Star, gwaliorHotelA], [], optionA);
   assert.ok(selectedWithoutRateMarkup.includes("Brochure Rate Not Configured"));
   const selectedWithRateMarkup = renderStep8([...citiesWithoutGwalior3Star, gwaliorHotelA], [rateA], optionA);
-  assert.ok(selectedWithRateMarkup.includes("Hotel-level estimate · Brochure Rate · Per Night"));
-  assert.ok(selectedWithRateMarkup.includes("per room") && selectedWithRateMarkup.includes("per child"));
+  assert.ok(selectedWithRateMarkup.includes("Hotel-level estimate · Winter Season · Brochure Rate · Per Night"));
+  assert.ok(selectedWithRateMarkup.includes("per room") && selectedWithRateMarkup.includes("Quad"));
   const blankSellingValidityMarkup = renderStep8(
     [...citiesWithoutGwalior3Star, gwaliorHotelA],
     [rateA],
@@ -180,7 +181,7 @@ try {
   assert.ok(blankSellingValidityMarkup.includes("Saved Brochure Rate"));
   assert.ok(blankSellingValidityMarkup.includes("Set Brochure selling validity to confirm pricing coverage."));
   assert.ok(blankSellingValidityMarkup.includes("₹1,000") && blankSellingValidityMarkup.includes("₹2,000") && blankSellingValidityMarkup.includes("₹3,000"));
-  assert.ok(!blankSellingValidityMarkup.includes("Hotel-level estimate · Brochure Rate · Per Night"), "Reference display does not imply pricing coverage.");
+  assert.ok(!blankSellingValidityMarkup.includes("Hotel-level estimate · Winter Season · Brochure Rate · Per Night"), "Reference display does not imply pricing coverage.");
 
   db.hydrateAll(baseDb);
   const costingA = brochureAccommodation.brochureAccommodationForOption(draft, optionA, testDb);

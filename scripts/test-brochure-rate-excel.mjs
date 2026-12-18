@@ -61,7 +61,7 @@ try {
   assert.deepEqual(headers.slice(0, expectedSupplierHeaders.length), expectedSupplierHeaders, "All original supplier columns remain first and in the same order.");
   assert.equal(headers[expectedSupplierHeaders.length], "Hotel ID", "Stable Hotel ID is appended after the existing supplier columns.");
   assert.equal(headers[expectedSupplierHeaders.length + 1], "Room Category ID");
-  assert.equal(headers.filter((header) => header.includes("Brochure Period")).length, 7 * 15, "Period column groups grow to the configured count without a fixed limit.");
+  assert.equal(headers.filter((header) => header.includes("Brochure Period")).length, 7 * 19, "Period column groups grow to the configured count without a fixed limit.");
   const hotelIdColumn = headers.indexOf("Hotel ID");
   const firstRateColumn = headers.indexOf("Brochure Period 1 - Brochure SGL");
   const exportedSupplierRows = matrix.slice(1).filter((row) => row[hotelIdColumn] === hotel.id);

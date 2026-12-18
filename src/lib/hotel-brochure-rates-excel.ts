@@ -12,6 +12,10 @@ export const BROCHURE_RATE_EXCEL_FIELDS = [
   ["double_unit", "Brochure DBL Unit"],
   ["triple", "Brochure TRP"],
   ["triple_unit", "Brochure TRP Unit"],
+  ["quad", "Brochure QUAD"],
+  ["quad_unit", "Brochure QUAD Unit"],
+  ["lunch_rate", "Brochure Lunch Per Person"],
+  ["dinner_rate", "Brochure Dinner Per Person"],
   ["extra_bed", "Brochure Extra Bed"],
   ["extra_bed_unit", "Brochure Extra Bed Unit"],
   ["child", "Brochure Child"],
@@ -78,6 +82,10 @@ export function brochureRateValuesForHotel(
       double_unit: rate ? unitLabel(rate.pricing_basis.double) : "",
       triple: rate?.triple ?? "",
       triple_unit: rate ? unitLabel(rate.pricing_basis.triple) : "",
+      quad: rate?.quad ?? "",
+      quad_unit: rate?.pricing_basis.quad ? unitLabel(rate.pricing_basis.quad) : "",
+      lunch_rate: rate?.lunch_rate ?? "",
+      dinner_rate: rate?.dinner_rate ?? "",
       extra_bed: rate?.extra_bed ?? "",
       extra_bed_unit: rate ? unitLabel(rate.pricing_basis.extra_bed) : "",
       child: rate?.child ?? "",
@@ -117,7 +125,7 @@ function parseSeasonCategory(value: unknown): BrochureHotelRate["season_category
   return "__invalid__";
 }
 
-function parseUnit(value: unknown, field: "single" | "double" | "triple" | "extra_bed" | "child"): string | undefined {
+function parseUnit(value: unknown, field: "single" | "double" | "triple" | "quad" | "extra_bed" | "child"): string | undefined {
   const normalized = clean(value).toLowerCase().replace(/[\s_-]+/g, " ");
   if (!normalized) return undefined;
   if (["unverified", "unknown", "not verified"].includes(normalized)) return "unverified";
@@ -202,7 +210,7 @@ export function parseBrochureRateExcelRows(
       }
       const amountFields = [
         ["single", "Brochure SGL"], ["double", "Brochure DBL"], ["triple", "Brochure TRP"],
-        ["extra_bed", "Brochure Extra Bed"], ["child", "Brochure Child"],
+        ["quad", "Brochure QUAD"], ["extra_bed", "Brochure Extra Bed"], ["child", "Brochure Child"],
       ] as const;
       for (const [field, label] of amountFields) {
         const rawAmount = readHeader(row, period, label);
@@ -213,7 +221,7 @@ export function parseBrochureRateExcelRows(
           continue;
         }
         if (amount !== undefined) values[field] = amount;
-        const unit = parseUnit(readHeader(row, period, `Brochure ${field === "single" ? "SGL" : field === "double" ? "DBL" : field === "triple" ? "TRP" : field === "extra_bed" ? "Extra Bed" : "Child"} Unit`), field);
+        const unit = parseUnit(readHeader(row, period, `Brochure ${field === "single" ? "SGL" : field === "double" ? "DBL" : field === "triple" ? "TRP" : field === "quad" ? "QUAD" : field === "extra_bed" ? "Extra Bed" : "Child"} Unit`), field);
         if (unit === "__invalid__") {
           errors.push({ row: rowIndex + 2, reason: `Brochure Period ${period} has an unsupported unit for ${label}.` });
           invalid = true;
@@ -221,6 +229,13 @@ export function parseBrochureRateExcelRows(
           const unitKey = `${field}_unit` as BrochureExcelValueKey;
           values[unitKey] = unit;
         }
+      }
+      for (const [field, label] of [["lunch_rate", "Brochure Lunch Per Person"], ["dinner_rate", "Brochure Dinner Per Person"]] as const) {
+        const amount = parseAmount(readHeader(row, period, label));
+        if (amount === null) {
+          errors.push({ row: rowIndex + 2, reason: `Brochure Period ${period} has an invalid ${label} value.` });
+          invalid = true;
+        } else if (amount !== undefined) values[field] = amount;
       }
       if (invalid) continue;
       for (const [label, key] of labels) {
@@ -300,6 +315,9 @@ export function mergeBrochureExcelPeriod(
       ? values.custom_season_name.trim() || undefined
       : existing?.custom_season_name,
     single: amount("single"), double: amount("double"), triple: amount("triple"), extra_bed: amount("extra_bed"), child: amount("child"),
-    pricing_basis: { single: unit("single"), double: unit("double"), triple: unit("triple"), extra_bed: unit("extra_bed"), child: unit("child") },
+    ...(typeof values.quad === "number" || existing?.quad !== undefined ? { quad: typeof values.quad === "number" ? values.quad : existing?.quad } : {}),
+    ...(typeof values.lunch_rate === "number" || existing?.lunch_rate !== undefined ? { lunch_rate: typeof values.lunch_rate === "number" ? values.lunch_rate : existing?.lunch_rate } : {}),
+    ...(typeof values.dinner_rate === "number" || existing?.dinner_rate !== undefined ? { dinner_rate: typeof values.dinner_rate === "number" ? values.dinner_rate : existing?.dinner_rate } : {}),
+    pricing_basis: { single: unit("single"), double: unit("double"), triple: unit("triple"), extra_bed: unit("extra_bed"), child: unit("child"), ...(unit("quad") ? { quad: unit("quad") } : {}) },
   };
 }

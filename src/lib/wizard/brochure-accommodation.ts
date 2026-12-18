@@ -73,7 +73,7 @@ export interface BrochureAccommodationCommercialTotals {
 
 export interface BrochureAccommodationSummaryRow
   extends Omit<BrochureAccommodationCommercialTotals, "final_per_person"> {
-  key: "single" | "double" | "triple" | "extra_bed" | "child";
+  key: "single" | "double" | "triple" | "quad" | "extra_bed" | "child";
   label: string;
   rate_basis_label: string;
   final_per_person?: number;
@@ -175,6 +175,7 @@ export function brochureAccommodationSummaryRows(
     ["single", "Single (SGL)", "single"],
     ["double", "Double (DBL)", "double"],
     ["triple", "Triple (TRP)", "triple"],
+    ["quad", "Quad", "quad"],
   ] as const;
   occupancyRows.forEach(([key, label, occupancy]) => {
     const totals = brochureOccupancyCommercialTotals(draft, costing, pax, occupancy);
@@ -193,23 +194,13 @@ export function brochureAccommodationSummaryRows(
     });
   });
   const childCount = Math.min(Math.max(0, Math.trunc(pax)), draft.children.length);
-  const extraBedTotals = brochureCommercialTotalsFromBase(draft, costing.extraBed, 1);
   const childUnitTotals = brochureCommercialTotalsFromBase(draft, costing.child, 1);
   const childTotals = brochureCommercialTotalsFromBase(
     draft,
     costing.child * childCount,
     Math.max(1, childCount),
   );
-  rows.push({
-    key: "extra_bed",
-    label: "Extra Bed add-on (one unit per night)",
-    rate_basis_label: basisLabel("extra_bed"),
-    ...extraBedTotals,
-    final_per_unit: brochureCanPrice(costing, "extra_bed") ? extraBedTotals.final_total : undefined,
-    incomplete: !brochureCanPrice(costing, "extra_bed"),
-    provisional: costing.provisional,
-  });
-  rows.push({
+  if (childCount > 0) rows.push({
     key: "child",
     label: `Child add-on (${childCount} configured child${childCount === 1 ? "" : "ren"})`,
     rate_basis_label: basisLabel("child"),
@@ -248,7 +239,7 @@ export function brochureAccommodationRoomSummaryRows(
     rows.push({
       key,
       label,
-      rate_basis_label: key === "single" ? basisLabel("single") : key === "double" ? basisLabel("double") : key === "triple" ? basisLabel("triple") : `${basisLabel("triple")} + ${basisLabel("extra_bed")}`,
+      rate_basis_label: basisLabel(key),
       base_total: totals?.base_total,
       markup: totals?.markup,
       gst: totals?.gst,
@@ -261,10 +252,10 @@ export function brochureAccommodationRoomSummaryRows(
     });
   });
   const addOnRows = [
-    ["extra_bed", "Extra Bed", costing.extraBed, "extra_bed", "per extra bed"],
     ["child", "Child", costing.child, "child", "per child"],
   ] as const;
   addOnRows.forEach(([key, label, base, field, unit]) => {
+    if (!draft.children.length) return;
     const totals = brochureCanPrice(costing, key)
       ? brochureCommercialTotalsFromBase(draft, base, 1)
       : undefined;
@@ -292,19 +283,22 @@ export function brochureRateForNight(
   day: QuoteDraft["routing"][number],
   routingIndex: number,
   rates: readonly BrochureHotelRate[],
+  wildlife = false,
 ): BrochureRateResolution {
   if (!hotelId) return { status: "missing_context" };
   if (draft.has_dates === false) {
+    const offset = day.is_day_zero || day.day === 0 ? -1 : Math.max(0, day.day - 1);
     return resolveBrochureHotelRate(
       hotelId,
-      draft.brochure_validity_from ?? "",
-      draft.brochure_validity_till ?? "",
+      addDaysISO(draft.brochure_validity_from ?? "", offset),
+      addDaysISO(draft.brochure_validity_till ?? "", offset),
       rates,
+      { wildlife },
     );
   }
   const date = accommodationNightDate(draft, day, routingIndex);
   return date
-    ? resolveBrochureHotelRate(hotelId, date, date, rates)
+    ? resolveBrochureHotelRate(hotelId, date, date, rates, { wildlife })
     : { status: "missing_context" };
 }
 
@@ -354,6 +348,7 @@ export function brochureAccommodationForOption(
             day,
             draft.routing.indexOf(day),
             rates,
+            hotel?.hotel_type?.startsWith("Wildlife") ?? false,
           )
         : { status: "missing_context" as const };
     const calculationRate = resolution.status === "blackout"
@@ -389,7 +384,7 @@ export function brochureAccommodationForOption(
   });
 
   const charged = nights.filter((night) => !night.noHotel && night.calculationRate);
-  const commonRoom = (["single", "double", "triple"] as const).some(field =>
+  const commonRoom = (["single", "double", "triple", "quad"] as const).some(field =>
     charged.every(night => brochureFieldAvailable(night.calculationRate!, field)));
   const missing = nights.filter(
     (night) => !night.noHotel && night.resolution.status !== "covered",
@@ -441,7 +436,7 @@ export function brochureDepartureRateScenarios(
     accommodationNightsForOption(draft.routing, option).forEach((day) => {
       const selection = hotelSelectionForDay(option, day, true);
       if (!selection?.hotel_id || selection.no_hotel) return;
-      const offset = day.is_day_zero || day.day === 0 ? -1 : draft.routing.indexOf(day);
+      const offset = day.is_day_zero || day.day === 0 ? -1 : Math.max(0, day.day - 1);
       rates
         .filter(
           (rate) =>
@@ -461,6 +456,22 @@ export function brochureDepartureRateScenarios(
     });
   });
 
+  const mealMaps = [draft.meal_selections ?? {}, ...Object.values(draft.meal_selections_by_option ?? {})];
+  for (const selections of mealMaps) {
+    for (const [key, selection] of Object.entries(selections)) {
+      const day = Number(key.split(":")[0]);
+      const offset = day === 0 ? -1 : Math.max(0, day - 1);
+      for (const meal of [selection.lunch, selection.dinner]) {
+        if (meal?.source !== "hotel" || meal.inclusion_status === "removed" || !meal.hotel_id) continue;
+        for (const rate of rates.filter((item) => item.hotel_id === meal.hotel_id && item.validity_from && item.validity_to)) {
+          const from = addDaysISO(rate.validity_from, -offset);
+          const end = addDaysISO(rate.validity_to, 1 - offset);
+          if (from > saleFrom && from <= saleTo) boundaries.add(from);
+          if (end > saleFrom && end <= saleTo) boundaries.add(end);
+        }
+      }
+    }
+  }
   const ordered = [...boundaries].sort();
   return ordered.slice(0, -1).flatMap((from, index) => {
     const to = addDaysISO(ordered[index + 1], -1);

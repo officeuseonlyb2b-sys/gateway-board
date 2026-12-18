@@ -11,6 +11,7 @@ import {
   type HotelOption,
 } from "./types";
 import { addDaysISO } from "@/lib/format";
+import { resolveBrochureMealRate } from "@/lib/brochure-hotel-rates";
 import {
   getEscortPricingMode,
   guideRawRateForPax,
@@ -69,7 +70,7 @@ export function accommodationNightDate(
   if (draft.has_dates === false) return "";
   if (day.is_day_zero || day.day === 0)
     return day.date || addDaysISO(draft.start_date, -1);
-  return addDaysISO(draft.start_date, routingIndex);
+  return addDaysISO(draft.start_date, draft.query_type === "Brochure" ? Math.max(0, day.day - 1) : routingIndex);
 }
 
 // Apply a per-day, per-quotation rate override on top of the hotel's saved
@@ -370,6 +371,7 @@ export interface MealDayRow {
 
 export interface MealCostingRow extends MealDayRow {
   status: "included" | "optional" | "hotel_plan";
+  rate_unavailable?: boolean;
 }
 
 export interface MealCostingTotal {
@@ -441,7 +443,7 @@ export function calculateMealCostingRows(
   const rows: MealCostingRow[] = [];
 
   draft.routing.forEach((day, i) => {
-    const date = draft.has_dates === false ? "" : day.date || addDaysISO(draft.start_date, i);
+    const date = draft.has_dates === false ? "" : draft.query_type === "Brochure" ? accommodationNightDate(draft, day, i) : day.date || addDaysISO(draft.start_date, i);
     const fromName = day.from_city?.trim().toLowerCase();
     const fromCityId = d.cities.find(
       (city) => city.id === day.from_city || city.name.trim().toLowerCase() === fromName,
@@ -491,6 +493,7 @@ export function calculateMealCostingRows(
         const choice = selected[mealKey];
         if (!choice || choice.source === "none" || choice.inclusion_status === "removed") return;
         let perPerson = choice.per_person_rate ?? 0;
+        let rateUnavailable = false;
         let label = choice.label || "";
         if (choice.source === "restaurant") {
           const restaurant = (d.restaurants ?? []).find((item) => item.id === choice.restaurant_id);
@@ -500,13 +503,19 @@ export function calculateMealCostingRows(
           const hs =
             opt?.selections.find((item) => item.hotel_id === choice.hotel_id) ??
             hotelSelectionForDay(opt, day);
-          const plan = hs
-            ? findRatePlan(d.rate_plans, hs.room_id, hs.meal_plan, date, opt?.category)
-            : null;
-          perPerson =
-            choice.per_person_rate ??
-            (mealKey === "lunch" ? plan?.lunch_rate : plan?.dinner_rate) ??
-            0;
+          if (draft.query_type === "Brochure") {
+            const offset = day.is_day_zero || day.day === 0 ? -1 : Math.max(0, day.day - 1);
+            const from = date || addDaysISO(draft.brochure_validity_from ?? "", offset);
+            const till = date || addDaysISO(draft.brochure_validity_till ?? "", offset);
+            const amount = resolveBrochureMealRate(choice.hotel_id ?? hs?.hotel_id ?? "", from, till, mealKey, d.brochure_hotel_rates ?? []);
+            rateUnavailable = amount === undefined;
+            perPerson = amount ?? 0;
+          } else {
+            const plan = hs
+              ? findRatePlan(d.rate_plans, hs.room_id, hs.meal_plan, date, opt?.category)
+              : null;
+            perPerson = choice.per_person_rate ?? (mealKey === "lunch" ? plan?.lunch_rate : plan?.dinner_rate) ?? 0;
+          }
           label ||= d.hotels.find((hotel) => hotel.id === choice.hotel_id)?.name || "Hotel";
         }
         const rowTotal = perPerson * pax;
@@ -522,6 +531,7 @@ export function calculateMealCostingRows(
           pax,
           total: rowTotal,
           status: choice.inclusion_status === "optional" ? "optional" : "included",
+          ...(rateUnavailable ? { rate_unavailable: true } : {}),
         });
       });
     });
