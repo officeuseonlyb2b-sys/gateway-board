@@ -1,11 +1,38 @@
 // Markup & GST settings — Land Part vs Hotels & Meals, stored per quotation.
 // Relocated from Program Selection (Step 4) to the top of the Costing step.
+import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { QuoteDraft } from "@/lib/wizard/types";
 import type { StepProps } from "./shared";
+
+function BrochureMarkup({ label, value, update }: {
+  label: string;
+  value: number;
+  update: (value: number) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <Input
+      aria-label={label}
+      type="text"
+      inputMode="decimal"
+      className="h-8 min-w-0 tabular-nums"
+      value={editing ?? String(value)}
+      onFocus={(event) => { if (value === 0) event.currentTarget.select(); }}
+      onChange={(event) => {
+        const raw = event.currentTarget.value.replace(",", ".");
+        if (!/^\d*\.?\d*$/.test(raw) || !Number.isFinite(Number(raw || 0)) && raw !== ".") return;
+        const text = raw.replace(/^0+(?=\d)/, "");
+        setEditing(text);
+        if (text !== "" && text !== ".") update(Number(text));
+      }}
+      onBlur={() => setEditing(null)}
+    />
+  );
+}
 
 export function MarkupGstSettings({ draft, set }: StepProps) {
   const num = (v: string) => {
@@ -34,7 +61,7 @@ export function MarkupGstSettings({ draft, set }: StepProps) {
         {visibleGroups.map((g) => {
           const inactive = false;
           return (
-          <div key={g.title} className={`rounded-lg border p-3 space-y-2 bg-muted/20 ${inactive ? "opacity-45" : ""}`}>
+          <div key={g.title} className={`flex flex-col justify-between rounded-lg border p-3 space-y-2 bg-muted/20 ${inactive ? "opacity-45" : ""}`}>
             <div>
               <div className="text-sm font-semibold">{g.title}</div>
               <div className="text-[11px] text-muted-foreground">{g.hint}</div>
@@ -42,6 +69,17 @@ export function MarkupGstSettings({ draft, set }: StepProps) {
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <Label className="text-[10px]">Markup %</Label>
+                {draft.query_type === "Brochure" ? (
+                  <BrochureMarkup
+                    label={g.title + " markup %"}
+                    value={(draft[g.mk] as number | undefined) ?? 10}
+                    update={(v) => {
+                      const patch = { [g.mk]: v } as Partial<QuoteDraft>;
+                      if (g.mk === "land_markup_percent") patch.markup_percent = v;
+                      set(patch);
+                    }}
+                  />
+                ) : (
                 <Input type="number" min={0} step="0.5" className="h-8"
                   disabled={inactive}
                   value={(draft[g.mk] as number | undefined) ?? 10}
@@ -52,6 +90,7 @@ export function MarkupGstSettings({ draft, set }: StepProps) {
                     if (g.mk === "land_markup_percent") patch.markup_percent = v;
                     set(patch);
                   }} />
+                )}
               </div>
               <div>
                 <Label className="text-[10px]">GST %</Label>
