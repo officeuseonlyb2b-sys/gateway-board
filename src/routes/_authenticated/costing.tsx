@@ -185,6 +185,7 @@ import { DynamicAccommodationDiagnostic } from "@/components/quotation/DynamicAc
 import { QuotationReviewRequestDialog } from "@/components/quotation/QuotationReviewRequestDialog";
 
 import { StepMeals } from "@/components/quotation/steps/StepMeals";
+import "@/components/quotation/brochure-layout.css";
 import { MarkupGstSettings } from "@/components/quotation/MarkupGstSettings";
 import {
   QUERY_FOR_OPTIONS,
@@ -1446,7 +1447,20 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
             />
           )}
 
-          <main className="min-w-0">
+          <main
+            className={cn("min-w-0", workflowMode === "brochure" && "brochure-builder")}
+            onWheelCapture={workflowMode === "brochure" ? (event) => {
+              const input = document.activeElement;
+              if (input instanceof HTMLInputElement && input.type === "number" && event.currentTarget.contains(input)) {
+                input.blur();
+              }
+            } : undefined}
+            onFocusCapture={workflowMode === "brochure" ? ({ target }) => {
+              if (target instanceof HTMLInputElement && target.type === "number" && target.value === "0") {
+                target.select();
+              }
+            } : undefined}
+          >
             <Card className="card-elevated overflow-hidden">
               <div className="flex flex-col gap-2 border-b bg-gradient-to-r from-primary/[0.06] via-background to-background px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
@@ -3332,7 +3346,7 @@ export function CustomizedRoutingEditor({
           <Plus className="mr-1 h-4 w-4" /> Insert before Day 1
         </Button>
       </div>
-      <div className="border border-[#E5E7EB] rounded-lg overflow-x-auto">
+      <div className={cn("border border-[#E5E7EB] rounded-lg overflow-x-auto", draft.query_type === "Brochure" && "brochure-routing")}>
         <table className="w-full text-sm min-w-[900px] border-collapse">
           <thead className="bg-[#F3F4F6] text-[11px] uppercase text-muted-foreground tracking-wide">
             <tr className="border-b border-[#E5E7EB]">
@@ -3366,22 +3380,22 @@ export function CustomizedRoutingEditor({
                     className="bg-white border-b border-[#E5E7EB] align-middle"
                     style={{ minHeight: 56 }}
                   >
-                    <td className="p-2 font-semibold align-middle">Day {r.day}</td>
-                    <td className="p-2 align-middle">
+                    <td data-field="Day" className="p-2 font-semibold align-middle">Day {r.day}</td>
+                    <td data-field="Day Name" className="p-2 align-middle">
                       <Input
                         className="h-8 text-xs"
                         value={r.day_name || weekday}
                         onChange={(e) => updateRow(i, { day_name: e.target.value })}
                       />
                     </td>
-                    <td className="p-2 text-xs align-middle">
+                    <td data-field="Date" className="p-2 text-xs align-middle">
                       {draft.has_dates === false ? (
                         <span className="text-muted-foreground">—</span>
                       ) : (
                         fmtDateShort(r.date)
                       )}
                     </td>
-                    <td className="p-2 text-xs align-middle">
+                    <td data-field="From" className="p-2 text-xs align-middle">
                       {(() => {
                         const currentName = r.from_city ?? fromDefault;
                         const currentId = d.cities.find((c) => c.name === currentName)?.id || "";
@@ -3415,7 +3429,7 @@ export function CustomizedRoutingEditor({
                       })()}
                     </td>
 
-                    <td className="p-2 align-middle w-[200px]">
+                    <td data-field="To" className="p-2 align-middle w-[200px]">
                       {(() => {
                         const selected =
                           r.to_city_ids && r.to_city_ids.length > 0
@@ -3532,7 +3546,7 @@ export function CustomizedRoutingEditor({
                       })()}
                     </td>
 
-                    <td className="p-2 align-middle w-[120px]">
+                    <td data-field="Overnight" className="p-2 align-middle w-[120px]">
                       {isLast ? (
                         <span className="text-[11px] text-muted-foreground italic">Departure</span>
                       ) : r.is_day_zero || r.day === 0 ? (
@@ -3595,7 +3609,7 @@ export function CustomizedRoutingEditor({
                         </Select>
                       )}
                     </td>
-                    <td className="p-2 align-middle w-[110px]">
+                    <td data-field="Travel By" className="p-2 align-middle w-[110px]">
                       <div className="flex gap-1">
                         <Select
                           value={r.travel_by || ""}
@@ -3637,7 +3651,7 @@ export function CustomizedRoutingEditor({
                         )}
                       </div>
                     </td>
-                    <td className="p-2 align-middle w-[240px]">
+                    <td data-field="Tour Title" className="p-2 align-middle w-[240px]">
                       {(() => {
                         const toIds =
                           r.to_city_ids && r.to_city_ids.length > 0
@@ -3761,7 +3775,7 @@ export function CustomizedRoutingEditor({
                         );
                       })()}
                     </td>
-                    <td className="p-2 align-middle">
+                    <td data-field="Actions" className="p-2 align-middle">
                       <div className="flex justify-end gap-1">
                         {!r.is_day_zero && (
                           <button
