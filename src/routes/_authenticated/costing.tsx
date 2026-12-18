@@ -151,7 +151,7 @@ import { findRatePlan, availableMealPlans } from "@/lib/wizard/rate-lookup";
 import { defaultsForCategory } from "@/lib/wizard/category-defaults";
 import { getSavedQuote, saveBrochureQuote, saveQuote as persistQuote, type SavedQuote } from "@/lib/quotes-store";
 import { persistAuthoritativeBrochureVersion } from "@/lib/portal-publication";
-import { createBrochureFromQuote } from "@/lib/brochures-store";
+import { createBrochureFromQuote, savedBrochureCostingEligibility } from "@/lib/brochures-store";
 import { buildCostingVersionSnapshot } from "@/lib/wizard/build-saved-quote";
 import { getQueryQuotationDraft, upsertQueryQuotationDraft } from "@/lib/crm/store";
 import { finalizeQuotationVersion } from "@/lib/crm/crm-remote";
@@ -467,6 +467,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
   const routingSaveInFlightRef = useRef(false);
   const [lastSavedDraftFingerprint, setLastSavedDraftFingerprint] = useState<string | null>(null);
   const [reviewDraft, setReviewDraft] = useState<DraftRecord | null>(null);
+  const stageRef = useRef<HTMLElement>(null);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [sub, setSub] = useState(0);
   const startNewDraft = () => {
@@ -505,14 +506,32 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
     visibleSteps.find((item) => item.n === step)?.label ?? STEPS[step - 1].label;
   const visibleFlowGroups = FLOW_GROUPS.map((group) => ({
     ...group,
-    label: !scope.program && group.label === "Program & Routing" ? "Routing" : group.label,
+    label: workflowMode === "brochure" && group.label === "Quote Setup" ? "Brochure setup" : !scope.program && group.label === "Program & Routing" ? "Routing" : group.label,
     description:
+      workflowMode === "brochure" && group.label === "Quote Setup" ? "Choose a programme and category" :
+      workflowMode === "brochure" && group.label === "Review & Generate" ? "Check rates and save pricing" :
       !scope.program && group.label === "Program & Routing"
         ? "Overnight cities and day-by-day itinerary"
         : group.description,
     steps: group.steps.filter((stepNumber) => workflowStepSet.has(stepNumber)),
   })).filter((group) => group.steps.length > 0);
   const stepPosition = workflowSteps.findIndex((candidate) => candidate === step) + 1;
+  const lastSection = useRef("");
+  useEffect(() => {
+    if (!draft || workflowMode !== "brochure") return;
+    const key = step + "/" + sub;
+    if (lastSection.current && lastSection.current !== key) {
+      stageRef.current?.focus({ preventScroll: true });
+      stageRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+      const rail = stageRef.current?.closest(".brochure-workspace")?.querySelector(".brochure-rail > div");
+      const active = rail?.querySelector('[aria-current="step"]');
+      if (rail && active) {
+        rail.scrollLeft += active.getBoundingClientRect().left - rail.getBoundingClientRect().left
+          - (rail.clientWidth - active.clientWidth) / 2;
+      }
+    }
+    lastSection.current = key;
+  }, [step, sub, workflowMode, Boolean(draft)]);
   const activeDraftRecord = currentDraftId ? getDraft(currentDraftId) : null;
   const reachedThroughStep = draft ? completedStepForScope(activeDraftRecord, draft) : step;
   const reachedPosition = workflowSteps.reduce(
@@ -1114,6 +1133,8 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           // to an in-progress costing before library eligibility is checked.
           [],
         );
+        const eligibility = savedBrochureCostingEligibility(quoteDraftSnapshot);
+        if (!eligibility.eligible) throw new Error(eligibility.reasons.join(" · "));
         const quote = await saveBrochureQuote(quoteDraftSnapshot);
         const brochure = await createBrochureFromQuote(
           quote,
@@ -1241,7 +1262,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
   const goNext = () => {
     if (subCount > 0 && sub < subCount - 1) {
       setSub(sub + 1);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (workflowMode !== "brochure") window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     const nextStep = nextQuotationStep(step, workflowSteps);
@@ -1250,7 +1271,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
   const goBack = () => {
     if (subCount > 0 && sub > 0) {
       setSub(sub - 1);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (workflowMode !== "brochure") window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     const previousStep = previousQuotationStep(step, workflowSteps);
@@ -1303,7 +1324,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         </div>
       )}
 
-      <div className="max-w-[1800px] mx-auto p-4 lg:p-6 xl:p-8">
+      <div className={isBrochure ? "brochure-workspace" : "max-w-[1800px] mx-auto p-4 lg:p-6 xl:p-8"}>
         <DynamicAccommodationDiagnostic draft={draft} />
         {/* Header */}
         <div className="flex flex-col gap-4 rounded-t-xl border border-b-0 bg-background px-5 py-4 xl:flex-row xl:items-center xl:justify-between">
@@ -1313,7 +1334,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight">Quotation Builder</h1>
+                <h1 className="text-xl font-bold tracking-tight">{isBrochure ? "New Brochure Costing" : "Quotation Builder"}</h1>
                 <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">
                   Draft
                 </Badge>
@@ -1324,7 +1345,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
                 )}
               </div>
               <p className="mt-0.5 truncate text-sm text-muted-foreground">
-                {customerLabel ||
+                {isBrochure ? (draft.program_name || "Choose a programme to start pricing") : customerLabel ||
                   draft.linked_query_name ||
                   "Start by selecting the quotation type and recipient"}
               </p>
@@ -1332,7 +1353,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="mr-1 hidden items-center gap-1.5 text-xs text-muted-foreground md:flex">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              {hasUnsavedDraftChanges ? <span className="size-2 rounded-full bg-amber-500" /> : <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />}
               {hasUnsavedDraftChanges
                 ? "Unsaved changes"
                 : `Saved ${new Date(
@@ -1388,7 +1409,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
             </Button>
           </div>
         </div>
-        <div className="grid gap-px overflow-hidden rounded-b-xl border bg-border/60 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
+        <div className="brochure-context grid gap-px overflow-hidden rounded-b-xl border bg-border/60 shadow-sm sm:grid-cols-2 lg:grid-cols-4">
           <QuoteContextItem
             label="Current step"
             value={`${stepPosition}. ${currentStepLabel}`}
@@ -1420,7 +1441,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           )}
         </div>
 
-        <div className="mt-4 rounded-xl border bg-background px-3 py-2 xl:hidden">
+        <div className={isBrochure ? "brochure-rail" : "mt-4 rounded-xl border bg-background px-3 py-2 xl:hidden"} hidden={isBrochure && isFocusMode}>
           <ProgressBar
             step={step}
             steps={visibleSteps}
@@ -1433,10 +1454,10 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
         <div
           className={cn(
             "mt-5 grid items-start gap-5",
-            isFocusMode ? "grid-cols-[minmax(0,1fr)]" : "xl:grid-cols-[230px_minmax(0,1fr)_280px]",
+            isBrochure ? (isFocusMode || step >= 9 ? "brochure-grid brochure-wide" : "brochure-grid") : isFocusMode ? "grid-cols-[minmax(0,1fr)]" : "xl:grid-cols-[230px_minmax(0,1fr)_280px]",
           )}
         >
-          {!isFocusMode && (
+          {!isFocusMode && !isBrochure && (
             <QuotationNavigator
               step={step}
               steps={visibleSteps}
@@ -1448,6 +1469,9 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
           )}
 
           <main
+            ref={stageRef}
+            tabIndex={isBrochure ? -1 : undefined}
+            aria-label={isBrochure ? currentStepLabel : undefined}
             className={cn("min-w-0", workflowMode === "brochure" && "brochure-builder")}
             onWheelCapture={workflowMode === "brochure" ? (event) => {
               const input = document.activeElement;
@@ -1473,7 +1497,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
                 </div>
                 <div className="flex items-center gap-2">
                   <div className="text-xs text-muted-foreground">
-                    All changes are saved to the active draft
+                    {isBrochure ? (isDraftSaving ? "Saving…" : hasUnsavedDraftChanges ? "Unsaved changes" : "Draft saved") : "All changes are saved to the active draft"}
                   </div>
                   <Button
                     type="button"
@@ -1493,6 +1517,12 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
                 </div>
               </div>
               <div className="p-4 sm:p-6">
+                {isBrochure && step >= 9 && (
+                  <div role="status" className="brochure-check" data-ready={!finalizationBlockers.length}>
+                    <strong>{finalizationBlockers.length ? "Before finalising" : "Pricing checks passed"}</strong>
+                    <span>{finalizationBlockers[0] || "Check the selling prices and validity before locking this version."}</span>
+                  </div>
+                )}
                 <StepContent
                   draft={draft}
                   set={set}
@@ -1531,7 +1561,7 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
               </div>
             </Card>
 
-            <div className="mt-4 flex items-center justify-between rounded-xl border bg-background p-3 shadow-sm">
+            <div className="brochure-footer mt-4 flex items-center justify-between rounded-xl border bg-background p-3 shadow-sm">
               <Button variant="ghost" onClick={goBack} disabled={stepPosition === 1 && sub === 0}>
                 <ChevronLeft className="h-4 w-4 mr-1" /> Back
               </Button>
@@ -1548,18 +1578,18 @@ export function WizardPage({ workflowMode = "quotation" }: { workflowMode?: "quo
               </div>
               {stepPosition < workflowSteps.length || sub < subCount - 1 ? (
                 <Button onClick={goNext} disabled={!canProceed}>
-                  Continue <ChevronRight className="h-4 w-4 ml-1" />
+                  {isBrochure ? "Next · " + (STEPS[step - 1].subs?.[sub + 1] || visibleSteps[stepPosition]?.label || "Continue") : "Continue"} <ChevronRight className="h-4 w-4 ml-1" />
                 </Button>
               ) : (
                 <div className="text-xs font-medium text-emerald-700">
-                  All sections available for review
+                  {isBrochure ? (canFinalize ? "Ready for review" : "Check pricing above") : "All sections available for review"}
                 </div>
               )}
             </div>
           </main>
 
           {!isFocusMode && (
-            <aside className="hidden xl:block">
+            <aside className={isBrochure ? "brochure-summary" : "hidden xl:block"}>
               <SummarySidebar draft={draft} />
             </aside>
           )}
@@ -2099,7 +2129,15 @@ function Step1({ draft, set, workflowMode = "quotation" }: StepProps & { workflo
         <Badge className="mb-2">Brochure costing</Badge>
         <h2 className="text-lg font-semibold">Programme-based package pricing</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          This workspace is locked to Brochure costing. Select a canonical Programme in the next step; CRM Query and recipient details are not used.
+          Start with a saved programme. Set your passenger range and selling dates, then price the services you need.
+        </p>
+        <div className="brochure-intro">
+          <div><b>01 · Plan</b>Programme, dates and routing</div>
+          <div><b>02 · Price</b>Transport, hotels and meals</div>
+          <div><b>03 · Review</b>Check totals and save a version</div>
+        </div>
+        <p className="mt-4 text-xs text-muted-foreground">
+          No CRM query or recipient is required.
         </p>
       </Card>
     );
@@ -4659,7 +4697,7 @@ function SummarySidebar({ draft }: { draft: QuoteDraft }) {
       <Card className="overflow-hidden shadow-sm">
         <div className="border-b bg-primary px-4 py-3 text-primary-foreground">
           <div className="text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
-            Live quotation snapshot
+            {draft.query_type === "Brochure" ? "Brochure summary" : "Live quotation snapshot"}
           </div>
           <div className="mt-1 truncate text-sm font-bold">
             {customer || (draft.query_type === "Brochure" ? "Programme pending" : "Recipient not selected")}
@@ -4673,7 +4711,7 @@ function SummarySidebar({ draft }: { draft: QuoteDraft }) {
             ) : (
               <Badge variant="outline">Type pending</Badge>
             )}
-            {draft.tour_type && <Badge variant="secondary">{draft.tour_type}</Badge>}
+            {draft.tour_type && draft.query_type !== "Brochure" && <Badge variant="secondary">{draft.tour_type}</Badge>}
           </div>
 
           {scope.program && (

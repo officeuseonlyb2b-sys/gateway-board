@@ -58,3 +58,66 @@
 .brochure-builder input[type="number"]::-webkit-outer-spin-button {
   appearance: none;
 }
+
+/* Size the form to its real workspace, including when the CRM sidebar is open. */
+.brochure-workspace {
+  container: brochure / inline-size;
+  max-width: 1720px;
+  margin: auto;
+  padding: clamp(12px, 1.6vw, 28px);
+  --bc-ink: #134e4a;
+  --bc-light: #effaf7;
+  --bc-stroke: #cfe6e1;
+}
+.brochure-workspace .brochure-grid { grid-template-columns: minmax(0,1fr); gap: 16px; margin-top: 14px; }
+.brochure-workspace .brochure-context { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.brochure-workspace .brochure-context > div { padding: 12px 14px; }
+.brochure-workspace .brochure-context [title] { white-space: normal; overflow-wrap: anywhere; }
+.brochure-rail { background: var(--background); border: 1px solid var(--border); border-radius: 14px; margin-top: 14px; }
+.brochure-rail > div { scrollbar-width: thin; padding: 0 8px; }
+.brochure-rail > div > div { justify-content: space-between; gap: 4px; }
+.brochure-rail button { min-height: 64px; padding: 5px 8px; border-radius: 9px; justify-content: center; }
+.brochure-rail button + div { display: none; }
+.brochure-rail button > div { width: 25px; height: 25px; border-width: 1px; }
+.brochure-rail button > span { font-size: 11px; max-width: 98px; }
+.brochure-rail button[aria-current] { background: var(--bc-light); box-shadow: inset 0 0 0 1px var(--bc-stroke); }
+.brochure-rail button[aria-current] > div { background: var(--bc-ink); border-color: var(--bc-ink); color: white; }
+.brochure-rail button[aria-current] > span { color: var(--bc-ink); font-weight: 700; }
+.brochure-rail button:enabled:hover { background-color: var(--bc-light); }
+.brochure-builder { scroll-margin-top: 10rem; outline: none; }
+.brochure-builder > .card-elevated > :first-child { background: var(--bc-light); }
+.brochure-builder :is(input:not([type=checkbox],[type=radio]),[role=combobox]) { min-width: 0; max-width: 100%; min-height: 36px; }
+.brochure-builder :is(input,textarea,button):focus-visible, .brochure-rail button:focus-visible {
+  outline: 2px solid #0d9488; outline-offset: 2px;
+}
+.brochure-builder :is(input,textarea,button) { scroll-margin-block: 85px; }
+.brochure-builder .overflow-x-auto { scrollbar-width: thin; scrollbar-color: #94b8b3 transparent; }
+.brochure-intro { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin-top: 20px; }
+.brochure-intro > div { font-size: 13px; padding: 16px; border: 1px solid var(--bc-stroke); border-radius: 12px; background: var(--background); }
+.brochure-intro b { color: var(--bc-ink); display: block; margin-bottom: 6px; font-size: 14px; }
+.brochure-builder .brochure-footer { position: sticky; bottom: 8px; z-index: 12; gap: 10px; box-shadow: 0 4px 18px #0f172a10; }
+.brochure-builder .brochure-footer button { min-height: 40px; white-space: normal; height: auto; }
+.brochure-check { display: flex; gap: 5px 16px; flex-wrap: wrap; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 12px 16px; border-radius: 10px; font-size: 13px; margin-bottom: 16px; }
+.brochure-check[data-ready=true] { color: var(--bc-ink); background: var(--bc-light); border-color: var(--bc-stroke); }
+.brochure-builder .no-print:has(.brochure-actions) { display:grid; grid-template-columns: minmax(0,1fr); }
+.brochure-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.brochure-final { order: 2; margin-left: auto; min-width: 112px; }
+@container brochure (min-width: 1100px) {
+  .brochure-workspace .brochure-grid:not(.brochure-wide) { grid-template-columns: minmax(0,1fr) 254px; }
+}
+@container brochure (max-width: 880px) {
+  .brochure-workspace .brochure-context { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .brochure-workspace .brochure-context > div:last-child { grid-column: 1 / -1; }
+  .brochure-intro { grid-template-columns: minmax(0,1fr); }
+  .brochure-actions button { flex: 1 1 165px; min-height: 40px; }
+}
+@container brochure (max-width: 580px) {
+  .brochure-builder .brochure-footer { flex-wrap: wrap; padding: 8px; bottom: 0; }
+  .brochure-builder .brochure-footer > div:first-of-type { order: -1; flex-basis: 100%; display: block; }
+  .brochure-builder .brochure-footer button { flex: 1; font-size: 12px; padding-inline: 6px; }
+  .brochure-builder .brochure-footer > button:first-child { flex: 0 0 auto; }
+  .brochure-builder > .card-elevated > div { padding: 14px; }
+}
+@media print {
+  .brochure-rail, .brochure-builder .brochure-footer, .brochure-check, .brochure-summary, .brochure-builder .no-print:has(.brochure-actions) { display: none !important; }
+}

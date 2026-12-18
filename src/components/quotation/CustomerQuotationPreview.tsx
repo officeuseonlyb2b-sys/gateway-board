@@ -94,13 +94,12 @@ export function CustomerQuotationPreview({
           </p>
           {draft.query_type === "Brochure" && (
             <p className="mt-1 text-sm text-muted-foreground">
-              Save Brochure Draft keeps editable work locally and never needs a CRM Query. Final
-              pricing snapshots are separate and require a canonical Programme plus fully priced
-              rows.
+              Save a draft to keep editing. Final locks the pricing for this programme.
+              Portal approval and publication are separate.
             </p>
           )}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className={draft.query_type === "Brochure" ? "brochure-actions" : "flex flex-wrap gap-2"}>
           <Button variant="outline" onClick={() => printPreview(printTargetRef.current)}>
             <Printer className="mr-2 h-4 w-4" /> Print
           </Button>
@@ -115,12 +114,12 @@ export function CustomerQuotationPreview({
             <Send className="mr-2 h-4 w-4" /> Request Review
           </Button>
           {draft.query_type === "Brochure" && (
-            <Button disabled={!canFinalize || isFinalizing} onClick={() => setConfirmFinal(true)} title={finalizeBlockers.join(" ") || "Confirm and save the final Brochure costing."}>
+            <Button className="brochure-final" disabled={!canFinalize || isFinalizing} onClick={() => setConfirmFinal(true)} title={finalizeBlockers.join(" ") || "Confirm and save the final Brochure costing."}>
               <ShieldCheck className="mr-2 h-4 w-4" />
               {isFinalizing ? "Finalizing…" : "Final"}
             </Button>
           )}
-          <Button variant="outline" onClick={onSaveDraft}>
+          <Button variant="outline" disabled={draft.query_type === "Brochure" && isFinalizing} onClick={onSaveDraft}>
             <Save className="mr-2 h-4 w-4" />
             {draft.query_type === "Brochure" ? "Save Brochure Draft" : "Save Draft"}
           </Button>

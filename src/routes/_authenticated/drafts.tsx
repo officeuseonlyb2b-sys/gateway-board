@@ -63,6 +63,9 @@ export const Route = createFileRoute("/_authenticated/drafts")({
   component: () => <DraftsPage workspace="quotation" />,
 });
 
+const BROCHURE_STEPS = ["Type", "Program", "Trip Basics", "Program Review", "Routing",
+  "Commercial Setup", "Land Part", "Accommodation Part", "Costing", "Preview & Save"];
+
 const STEP_LABELS = [
   "Type",
   "Who",
@@ -635,11 +638,12 @@ export function DraftsPage({ workspace = "quotation" }: { workspace?: "quotation
             </thead>
             <tbody>
               {sectionRows.map((d) => {
+                const labels = workspace === "brochure" ? BROCHURE_STEPS : STEP_LABELS;
                 const stepLabel =
-                  STEP_LABELS[Math.max(0, Math.min(STEP_LABELS.length - 1, d.last_step - 1))];
+                  labels[Math.max(0, Math.min(labels.length - 1, d.last_step - 1))];
                 const completion = Math.max(
                   0,
-                  Math.min(100, Math.round(((d.last_step - 1) / (STEP_LABELS.length - 1)) * 100)),
+                  Math.min(100, Math.round(((d.last_step - 1) / (labels.length - 1)) * 100)),
                 );
                 const cloud = cloudDraftMetadata.get(d.id);
                 const query = queries.find((item) => item.query_id === cloud?.query_id);
@@ -746,7 +750,7 @@ export function DraftsPage({ workspace = "quotation" }: { workspace?: "quotation
                     <td className="py-2.5 px-2 text-xs">
                       <div className="flex items-center gap-2">
                         <span className="tabular-nums">
-                          {d.last_step}/{STEP_LABELS.length}
+                          {d.last_step}/{labels.length}
                         </span>
                         <span className="text-muted-foreground">{stepLabel}</span>
                       </div>
