@@ -37,7 +37,7 @@ import { isSelectedLandServiceValid } from "./land-eligibility";
 import { getQuotationScope } from "@/lib/query-for";
 import {
   brochureAccommodationForOption,
-  brochureCommercialTotalsFromBase,
+  brochureOccupancyCommercialTotals,
   brochureDepartureRateScenarios,
 } from "@/lib/wizard/brochure-accommodation";
 import {
@@ -732,6 +732,8 @@ export function mixTotals(r: HotelNightRow): { net: number; gst: number; total: 
 // ------------------------------------------------------------- Rate sheet
 
 export interface RateSheetRow {
+  unavailableRooms?: ("single" | "double" | "triple" | "quad")[];
+  noHotelCharge?: boolean;
   pax: number;
   vehicle: string;
   transport: number;
@@ -924,7 +926,7 @@ export function buildRateSheet(
     // provisional and finalisation remains blocked by validation.
     if (scenarios.length) return scenarios.flatMap((scenario) => {
       const optionCosting = scenario.options[opt.key];
-      if (!optionCosting || optionCosting.missing > 0) return [];
+      if (!optionCosting || (optionCosting.missing > 0 && !initialScope.landPart)) return [];
       const datedDraft: QuoteDraft = {
         ...draft,
         has_dates: true,
@@ -963,7 +965,7 @@ export function buildRateSheet(
   const brochureCosting = brochureAccommodation
     ? brochureAccommodationForOption(draft, opt, d)
     : undefined;
-  if (brochureAccommodation && (!brochureCosting || brochureCosting.previewMissing > 0)) return [];
+  if (brochureAccommodation && !includeLand && (!brochureCosting || brochureCosting.previewMissing > 0)) return [];
 
   // Room shares (per person) including room GST slab, then hotels markup/GST.
   // Dynamic nights are priced from their allocated room mix and split across
@@ -1092,10 +1094,10 @@ export function buildRateSheet(
             pax: transportRow.pax,
             vehicle,
             transport,
-            pkg_single: template.pkg_single - oldTransport + transport,
-            pkg_double: template.pkg_double - oldTransport + transport,
-            pkg_triple: template.pkg_triple - oldTransport + transport,
-            pkg_quad: template.pkg_quad - oldTransport + transport,
+            pkg_single: template.unavailableRooms?.includes("single") ? 0 : template.pkg_single - oldTransport + transport,
+            pkg_double: template.unavailableRooms?.includes("double") ? 0 : template.pkg_double - oldTransport + transport,
+            pkg_triple: template.unavailableRooms?.includes("triple") ? 0 : template.pkg_triple - oldTransport + transport,
+            pkg_quad: template.unavailableRooms?.includes("quad") ? 0 : template.pkg_quad - oldTransport + transport,
           };
         })
         .filter(Boolean) as RateSheetRow[];
@@ -1118,26 +1120,19 @@ export function buildRateSheet(
       const maxFit = veh?.max_pax ?? alloc?.max_pax ?? veh?.capacity_persons ?? Infinity;
       const fitting = paxList.filter((p) => p >= minFit && p <= maxFit);
       const rows: RateSheetRow[] = fitting.map((pax) => {
-        const brochurePerPerson = (adultRate: number) => {
-          if (!brochureAccommodation || !brochureCosting) return 0;
-          const childCount = Math.min(pax, draft.children.length);
-          const adultCount = pax - childCount;
-          const childRate = brochureCosting.child;
-          const baseTotal = adultCount * adultRate + childCount * childRate;
-          return brochureCommercialTotalsFromBase(draft, baseTotal, pax).final_per_person;
+        const unavailableRooms: NonNullable<RateSheetRow["unavailableRooms"]> = [];
+        const price = (room: typeof unavailableRooms[number], fallback: number) => {
+          if (!brochureCosting) return fallback;
+          const totals = brochureOccupancyCommercialTotals(draft, brochureCosting, pax, room);
+          if (totals) return totals.final_per_person;
+          unavailableRooms.push(room);
+          // A non-positive numeric sentinel is excluded by the saved brochure publisher.
+          return 0;
         };
-        const rowSingle = brochureAccommodation && brochureCosting
-          ? brochurePerPerson(brochureCosting.single)
-          : single;
-        const rowDouble = brochureAccommodation && brochureCosting
-          ? brochurePerPerson(brochureCosting.double)
-          : dbl;
-        const rowTriple = brochureAccommodation && brochureCosting
-          ? brochurePerPerson(brochureCosting.triple)
-          : trp;
-        const rowQuad = brochureAccommodation && brochureCosting
-          ? brochurePerPerson(brochureCosting.quad)
-          : quad;
+        const rowSingle = price("single", single);
+        const rowDouble = price("double", dbl);
+        const rowTriple = price("triple", trp);
+        const rowQuad = price("quad", quad);
         const pp = (v: number) => gross(v / pax, mk.land, mk.lg);
         // Keep each selected transport line independent in the Rate Sheet / Final
         // Costing. When multiple vehicles exist, each vehicle must retain its own
@@ -1182,10 +1177,13 @@ export function buildRateSheet(
           quad: rowQuad,
           lunch,
           dinner,
-          pkg_single: landPP + rowSingle + meals,
-          pkg_double: landPP + rowDouble + meals,
-          pkg_triple: landPP + rowTriple + meals,
-          pkg_quad: landPP + rowQuad + meals,
+          pkg_single: unavailableRooms.includes("single") ? 0 : landPP + rowSingle + meals,
+          pkg_double: unavailableRooms.includes("double") ? 0 : landPP + rowDouble + meals,
+          pkg_triple: unavailableRooms.includes("triple") ? 0 : landPP + rowTriple + meals,
+          pkg_quad: unavailableRooms.includes("quad") ? 0 : landPP + rowQuad + meals,
+          unavailableRooms: unavailableRooms.length ? unavailableRooms : undefined,
+          noHotelCharge: brochureCosting && brochureCosting.nights.length > 0 &&
+            brochureCosting.nights.every(night => night.noHotel) || undefined,
           brochure_provisional: brochureCosting?.provisional || undefined,
         };
       });

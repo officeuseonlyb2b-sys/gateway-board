@@ -86,7 +86,7 @@ import {
   brochureAccommodationRoomSummaryRows,
   brochureOccupancyCommercialTotals,
 } from "@/lib/wizard/brochure-accommodation";
-import { brochurePriceBasisLabel, brochureSeasonLabel } from "@/lib/brochure-hotel-rates";
+import { brochureFieldAvailable, brochurePriceBasisLabel, brochureSeasonLabel } from "@/lib/brochure-hotel-rates";
 import { brochureRateResolutionMessage, brochureReferenceRatesForHotel } from "@/lib/wizard/brochure-rate-resolution";
 import { QuickAddHotelDialog } from "@/components/QuickAddHotelDialog";
 import { useAuth } from "@/lib/auth-mock";
@@ -563,9 +563,9 @@ export function Step15({ draft, set }: StepProps) {
                               <td key={field} className="p-3 text-right tabular-nums">
                                 {isNight && selection?.no_hotel
                                   ? "—"
-                                  : displayedRate
+                                  : displayedRate && brochureFieldAvailable(displayedRate, field)
                                     ? <><div>{inr(displayedRate[field])}</div><div className="text-[9px] text-muted-foreground">{brochurePriceBasisLabel(displayedRate.pricing_basis[field])}</div></>
-                                    : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
+                                    : displayedRate ? "Unavailable" : draft.has_dates === false && isNight && selection?.hotel_id && !previewedBrochureScenario && hasRateInAnyBand
                                       ? "Select a date band"
                                     : isNight && selection?.hotel_id
                                       ? "Unavailable"
@@ -636,7 +636,7 @@ export function Step15({ draft, set }: StepProps) {
                       costing,
                       summaryPax,
                     );
-                    const bandSummaryByKey = new Map(bandSummaryRows.map((row) => [row.key, row]));
+                    const bandSummaryByKey = new Map(bandSummaryRows.filter(row => !row.incomplete).map((row) => [row.key, row]));
                     const bandQuadTotals = brochureOccupancyCommercialTotals(
                       draft,
                       costing,
@@ -663,14 +663,14 @@ export function Step15({ draft, set }: StepProps) {
                             <tbody>{costing.nights.map((night) => {
                               if (night.resolution.status !== "covered") return null;
                               const rate = night.resolution.rate;
-                              return <tr key={night.day.day} className="border-t"><td className="p-2">{night.day.day === 0 ? "Day 0" : `Day ${night.day.day}`}</td><td className="p-2">{night.day.to_city || night.hotelName} · {night.hotelName}</td>{(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => <td key={field} className="p-2 text-right">{inr(rate[field])}</td>)}</tr>;
+                              return <tr key={night.day.day} className="border-t"><td className="p-2">{night.day.day === 0 ? "Day 0" : `Day ${night.day.day}`}</td><td className="p-2">{night.day.to_city || night.hotelName} · {night.hotelName}</td>{(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => <td key={field} className="p-2 text-right">{brochureFieldAvailable(rate, field) ? inr(rate[field]) : "Unavailable"}</td>)}</tr>;
                             })}</tbody>
                           </table>
                         </div>
                         <div className="overflow-x-auto">
                           <table className="w-full min-w-[850px] text-xs">
                             <thead className="bg-muted/30"><tr><th className="p-2 text-left">Rate / saved unit</th><th className="p-2 text-right">Total Base Rate</th><th className="p-2 text-right">Total GST (Base + Markup)</th><th className="p-2 text-right">Markup</th><th className="p-2 text-right">GST on markup (included above)</th><th className="p-2 text-right">Final Selling Total</th></tr></thead>
-                            <tbody>{bandPricingRows.map(({ key, label, totals }) => <tr key={key} className="border-t"><td className="p-2 font-medium">{label}{"rate_basis_label" in (totals || {}) && <div className="text-[9px] text-muted-foreground">{totals.rate_basis_label}</div>}</td><td className="p-2 text-right">{totals ? inr(totals.base_total) : "Unavailable"}</td><td className="p-2 text-right">{totals ? inr(totals.gst) : "—"}</td><td className="p-2 text-right">{totals ? inr(totals.markup) : "—"}</td><td className="p-2 text-right">{totals ? inr(totals.gst_on_markup) : "—"}</td><td className="p-2 text-right font-semibold">{totals ? inr(totals.final_total) : "—"}</td></tr>)}</tbody>
+                            <tbody>{bandPricingRows.map(({ key, label, totals }) => <tr key={key} className="border-t"><td className="p-2 font-medium">{label}{totals && "rate_basis_label" in totals && <div className="text-[9px] text-muted-foreground">{totals.rate_basis_label}</div>}</td><td className="p-2 text-right">{totals ? inr(totals.base_total) : "Unavailable"}</td><td className="p-2 text-right">{totals ? inr(totals.gst) : "—"}</td><td className="p-2 text-right">{totals ? inr(totals.markup) : "—"}</td><td className="p-2 text-right">{totals ? inr(totals.gst_on_markup) : "—"}</td><td className="p-2 text-right font-semibold">{totals ? inr(totals.final_total) : "—"}</td></tr>)}</tbody>
                           </table>
                         </div>
                         <div className="rounded border bg-slate-50 p-2 text-xs">

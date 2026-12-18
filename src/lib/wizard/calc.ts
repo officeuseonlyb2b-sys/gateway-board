@@ -1422,7 +1422,7 @@ export function computeDynamicOption(
     if (!plan) {
       days.push({
         day: day.day,
-        city_id: selection?.city_id || day.city_id,
+        city_id: sel?.city_id || day.city_id,
         mix,
         net: 0,
         gst: 0,
@@ -1444,7 +1444,7 @@ export function computeDynamicOption(
     gst += dGst;
     days.push({
       day: day.day,
-      city_id: selection?.city_id || day.city_id,
+      city_id: sel?.city_id || day.city_id,
       mix,
       net: dNet,
       gst: dGst,

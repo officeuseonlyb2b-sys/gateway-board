@@ -716,7 +716,7 @@ export function validateQuoteForFinalization(draft: QuoteDraft, db: DB): QuoteVa
     );
     const validBrochureRows = brochureRows.filter((row) => {
       const accommodationPrices = [row.single, row.double, row.triple, row.quad];
-      return requiresAccommodation
+      return requiresAccommodation && !row.noHotelCharge
         ? accommodationPrices.some((price) => Number.isFinite(price) && price > 0)
         : [row.pkg_single, row.pkg_double, row.pkg_triple, row.pkg_quad].some(
             (price) => Number.isFinite(price) && price > 0,

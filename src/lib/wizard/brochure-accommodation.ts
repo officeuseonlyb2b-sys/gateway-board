@@ -13,7 +13,8 @@ import { brochureRateResolutionMessage } from "./brochure-rate-resolution";
 import {
   brochureAdultRatePerPerson,
   brochurePriceBasisLabel,
-  brochureRatePricingBasisIsVerified,
+  brochureFieldAvailable,
+  hasBrochureRoomRate,
   resolveBrochureHotelRate,
 } from "@/lib/brochure-hotel-rates";
 import { brochureReferenceRatesForHotel } from "@/lib/wizard/brochure-rate-resolution";
@@ -117,16 +118,27 @@ export function brochureCommercialTotalsFromBase(
   };
 }
 
+/** Every charged night must support the same occupancy. Own stays are exempt. */
+export function brochureCanPrice(
+  costing: BrochureAccommodationCosting,
+  field: BrochureAccommodationOccupancy | "extra_bed" | "child",
+) {
+  return costing.previewMissing === 0 && costing.nights.every(night =>
+    night.noHotel || Boolean(night.calculationRate && brochureFieldAvailable(night.calculationRate, field)),
+  );
+}
+
 export function brochureOccupancyCommercialTotals(
   draft: QuoteDraft,
   costing: BrochureAccommodationCosting,
   pax: number,
   occupancy: BrochureAccommodationOccupancy,
 ): BrochureAccommodationCommercialTotals | undefined {
-  if (costing.previewMissing > 0) return undefined;
+  if (!brochureCanPrice(costing, occupancy)) return undefined;
   const safePax = Math.max(1, Math.trunc(pax));
   const childCount = Math.min(safePax, draft.children.length);
   const adultCount = safePax - childCount;
+  if (childCount && !brochureCanPrice(costing, "child")) return undefined;
   const adultRate =
     occupancy === "single"
       ? costing.single
@@ -193,8 +205,8 @@ export function brochureAccommodationSummaryRows(
     label: "Extra Bed add-on (one unit per night)",
     rate_basis_label: basisLabel("extra_bed"),
     ...extraBedTotals,
-    final_per_unit: costing.missing ? undefined : extraBedTotals.final_total,
-    incomplete: costing.previewMissing > 0,
+    final_per_unit: brochureCanPrice(costing, "extra_bed") ? extraBedTotals.final_total : undefined,
+    incomplete: !brochureCanPrice(costing, "extra_bed"),
     provisional: costing.provisional,
   });
   rows.push({
@@ -202,8 +214,8 @@ export function brochureAccommodationSummaryRows(
     label: `Child add-on (${childCount} configured child${childCount === 1 ? "" : "ren"})`,
     rate_basis_label: basisLabel("child"),
     ...childTotals,
-    final_per_unit: costing.missing ? undefined : childUnitTotals.final_total,
-    incomplete: costing.previewMissing > 0,
+    final_per_unit: brochureCanPrice(costing, "child") ? childUnitTotals.final_total : undefined,
+    incomplete: !brochureCanPrice(costing, "child"),
     provisional: costing.provisional,
   });
   return rows;
@@ -230,7 +242,7 @@ export function brochureAccommodationRoomSummaryRows(
   ] as const;
   occupancyRows.forEach(([key, label, occupancy, base]) => {
     if (key === "quad" && base <= 0) return;
-    const totals = costing.previewMissing === 0
+    const totals = brochureCanPrice(costing, key)
       ? brochureCommercialTotalsFromBase(draft, base, 1)
       : undefined;
     rows.push({
@@ -253,7 +265,7 @@ export function brochureAccommodationRoomSummaryRows(
     ["child", "Child", costing.child, "child", "per child"],
   ] as const;
   addOnRows.forEach(([key, label, base, field, unit]) => {
-    const totals = costing.previewMissing === 0
+    const totals = brochureCanPrice(costing, key)
       ? brochureCommercialTotalsFromBase(draft, base, 1)
       : undefined;
     rows.push({
@@ -328,7 +340,7 @@ export function brochureAccommodationForOption(
       : [];
     const referenceRate = referenceRates.length === 1 &&
         referenceRates[0].rate_basis === "per_night" &&
-        brochureRatePricingBasisIsVerified(referenceRates[0].pricing_basis)
+        hasBrochureRoomRate(referenceRates[0])
       ? referenceRates[0]
       : undefined;
     const resolution = noHotel
@@ -377,9 +389,11 @@ export function brochureAccommodationForOption(
   });
 
   const charged = nights.filter((night) => !night.noHotel && night.calculationRate);
+  const commonRoom = (["single", "double", "triple"] as const).some(field =>
+    charged.every(night => brochureFieldAvailable(night.calculationRate!, field)));
   const missing = nights.filter(
     (night) => !night.noHotel && night.resolution.status !== "covered",
-  ).length;
+  ).length + (commonRoom ? 0 : 1);
   const previewMissing = nights.filter((night) => !night.noHotel && !night.calculationRate).length;
   const amountFor = (pick: (rate: BrochureHotelRate) => number) =>
     charged.reduce((sum, night) => sum + pick(night.calculationRate!), 0);

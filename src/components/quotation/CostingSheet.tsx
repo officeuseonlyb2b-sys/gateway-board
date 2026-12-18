@@ -2833,6 +2833,7 @@ function RateSheetBlock({
         r.entrances + activities + r.misc + r.lunch + r.dinner;
       return {
         vehicle: g.vehicle,
+        unavailableRooms: r.unavailableRooms,
         pax: r.pax,
         transport: r.transport,
         guide: r.guide,
@@ -3179,10 +3180,10 @@ function FragmentGroup({
 
             {scope.accommodationPart && (
               <>
-                <td className={td}>{inr(r.single)}</td>
-                <td className={td}>{inr(r.double)}</td>
-                <td className={td}>{inr(r.triple)}</td>
-                <td className={td}>{inr(r.quad)}</td>
+                <td className={td}>{r.unavailableRooms?.includes("single") ? "Unavailable" : inr(r.single)}</td>
+                <td className={td}>{r.unavailableRooms?.includes("double") ? "Unavailable" : inr(r.double)}</td>
+                <td className={td}>{r.unavailableRooms?.includes("triple") ? "Unavailable" : inr(r.triple)}</td>
+                <td className={td}>{r.unavailableRooms?.includes("quad") ? "Unavailable" : inr(r.quad)}</td>
                 <td className={td}>{inr(r.lunch)}</td>
                 <td className={td}>{inr(r.dinner)}</td>
               </>
@@ -3191,13 +3192,13 @@ function FragmentGroup({
             {scope.landPart && scope.accommodationPart ? (
               <>
                 <td className={td}>{r.pax}</td>
-                <td className={`${td} font-semibold`}>{inr(packageSingle)}</td>
-                <td className={`${td} font-semibold`}>{inr(packageDouble)}</td>
-                <td className={`${td} font-semibold`}>{inr(packageTriple)}</td>
-                <td className={`${td} font-semibold`}>{inr(packageQuad)}</td>
+                <td className={`${td} font-semibold`}>{r.unavailableRooms?.includes("single") ? "Unavailable" : inr(packageSingle)}</td>
+                <td className={`${td} font-semibold`}>{r.unavailableRooms?.includes("double") ? "Unavailable" : inr(packageDouble)}</td>
+                <td className={`${td} font-semibold`}>{r.unavailableRooms?.includes("triple") ? "Unavailable" : inr(packageTriple)}</td>
+                <td className={`${td} font-semibold`}>{r.unavailableRooms?.includes("quad") ? "Unavailable" : inr(packageQuad)}</td>
               </>
             ) : (
-              <td className={`${td} font-semibold`}>{inr(packageSingle)}</td>
+              <td className={`${td} font-semibold`}>{r.unavailableRooms?.includes("single") ? "Unavailable" : inr(packageSingle)}</td>
             )}
           </tr>
         );

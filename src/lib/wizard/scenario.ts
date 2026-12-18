@@ -25,7 +25,7 @@ import {
 import { buildLandPart } from "./costsheet";
 import { getQuotationScope } from "@/lib/query-for";
 import { brochureAccommodationForOption } from "@/lib/wizard/brochure-accommodation";
-import { brochureAdultRatePerPerson } from "@/lib/brochure-hotel-rates";
+import { brochureFieldAvailable, brochureAdultRatePerPerson } from "@/lib/brochure-hotel-rates";
 import {
   accommodationNightsForOption,
   isAccommodationNightForOption,
@@ -282,6 +282,10 @@ export function computeScenario(
       nights.forEach((night) => {
         const rate = night.calculationRate;
         if (!rate) return;
+        if (!brochureFieldAvailable(rate, type === "cwb" ? "child" : type)) {
+          missing += 1;
+          return;
+        }
         const amount =
           type === "extra_bed"
             ? rate.extra_bed

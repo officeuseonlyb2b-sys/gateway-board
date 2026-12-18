@@ -453,31 +453,31 @@ function CommercialPackageMatrixImpl({
                               {dynamicMode ? (
                                 <>
                                   <td className="p-2 text-right tabular-nums">
-                                    {inr(value.single)}
+                                    {value.unavailableRooms?.includes("single") ? "Unavailable" : inr(value.single)}
                                   </td>
                                   <td className="p-2 text-right font-semibold tabular-nums">
-                                    {inr(value.pkg_single)}
+                                    {value.unavailableRooms?.includes("single") ? "Unavailable" : inr(value.pkg_single)}
                                   </td>
                                 </>
                               ) : (
                                 <>
                                   <td className="p-2 text-right tabular-nums">
-                                    {inr(value.single)}
+                                    {value.unavailableRooms?.includes("single") ? "Unavailable" : inr(value.single)}
                                   </td>
                                   <td className="p-2 text-right tabular-nums">
-                                    {inr(value.double)}
+                                    {value.unavailableRooms?.includes("double") ? "Unavailable" : inr(value.double)}
                                   </td>
                                   <td className="p-2 text-right tabular-nums">
-                                    {inr(value.triple)}
+                                    {value.unavailableRooms?.includes("triple") ? "Unavailable" : inr(value.triple)}
                                   </td>
                                   <td className="p-2 text-right font-semibold tabular-nums">
-                                    {inr(value.pkg_single)}
+                                    {value.unavailableRooms?.includes("single") ? "Unavailable" : inr(value.pkg_single)}
                                   </td>
                                   <td className="p-2 text-right font-semibold tabular-nums">
-                                    {inr(value.pkg_double)}
+                                    {value.unavailableRooms?.includes("double") ? "Unavailable" : inr(value.pkg_double)}
                                   </td>
                                   <td className="p-2 text-right font-semibold tabular-nums">
-                                    {inr(value.pkg_triple)}
+                                    {value.unavailableRooms?.includes("triple") ? "Unavailable" : inr(value.pkg_triple)}
                                   </td>
                                 </>
                               )}

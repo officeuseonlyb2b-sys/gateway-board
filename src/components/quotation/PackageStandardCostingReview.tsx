@@ -1,4 +1,4 @@
-import { brochurePriceBasisLabel } from "@/lib/brochure-hotel-rates";
+import { brochureFieldAvailable, brochurePriceBasisLabel } from "@/lib/brochure-hotel-rates";
 import { memo, useMemo, useRef } from "react";
 import { Card } from "@/components/ui/card";
 import { addDaysISO, inr } from "@/lib/format";
@@ -1186,7 +1186,7 @@ function BrochureAccommodationReview({
                           </td>,
                           ...labels.map((value, index) => {
                             const field = (["single", "double", "triple", "extra_bed", "child"] as const)[index];
-                            return <td key={`${option.key}-${day.day}-price-${index}`} className="text-right">{value == null || !rate ? "—" : <>{money(value)}<div className="text-[8px] text-[#73849b]">{brochurePriceBasisLabel(rate.pricing_basis[field])}</div></>}</td>;
+                            return <td key={`${option.key}-${day.day}-price-${index}`} className="text-right">{value == null || !rate || !brochureFieldAvailable(rate, field) ? "—" : <>{money(value)}<div className="text-[8px] text-[#73849b]">{brochurePriceBasisLabel(rate.pricing_basis[field])}</div></>}</td>;
                           }),
                         ];
                       })}
@@ -1227,7 +1227,7 @@ function BrochureAccommodationReview({
                             if (!costing) return [];
                             const rows = costing.nights.map((night) => {
                               const rate = night.calculationRate;
-                              return <tr key={`${option.key}-${night.day.day}`}><td>Option {option.key} · Day {night.day.day}</td><td>{night.hotelName || (night.noHotel ? "No Hotel Required" : "Not selected")}</td><td>{night.noHotel ? "No charge" : rate ? "Brochure Rate · Per Night" : night.message}</td>{(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => <td key={field} className="text-right">{rate ? money(rate[field]) : "—"}</td>)}</tr>;
+                              return <tr key={`${option.key}-${night.day.day}`}><td>Option {option.key} · Day {night.day.day}</td><td>{night.hotelName || (night.noHotel ? "No Hotel Required" : "Not selected")}</td><td>{night.noHotel ? "No charge" : rate ? "Brochure Rate · Per Night" : night.message}</td>{(["single", "double", "triple", "extra_bed", "child"] as const).map((field) => <td key={field} className="text-right">{rate && brochureFieldAvailable(rate, field) ? money(rate[field]) : "—"}</td>)}</tr>;
                             });
                             if (costing.missing > 0) rows.push(<tr key={`${option.key}-uncovered`} className="bg-amber-50"><td colSpan={8}>Option {option.key}: {costing.missing} night(s) uncovered for this departure band; only this price scenario is blocked.</td></tr>);
                             return rows;

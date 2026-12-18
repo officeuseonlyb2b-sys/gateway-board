@@ -2,6 +2,7 @@
 import * as XLSX from "xlsx";
 
 export interface RateSheetExportRow {
+  unavailableRooms?: ("single" | "double" | "triple" | "quad")[];
   vehicle: string;
   pax: number;
   transport: number;
@@ -120,17 +121,17 @@ export function exportRateSheetExcel(
       r.entrances,
       r.activities,
       r.misc,
-      r.single,
-      r.double,
-      r.triple,
-      r.quad,
+      r.unavailableRooms?.includes("single") ? "Unavailable" : r.single,
+      r.unavailableRooms?.includes("double") ? "Unavailable" : r.double,
+      r.unavailableRooms?.includes("triple") ? "Unavailable" : r.triple,
+      r.unavailableRooms?.includes("quad") ? "Unavailable" : r.quad,
       r.lunch,
       r.dinner,
       r.pax,
-      r.pkg_single,
-      r.pkg_double,
-      r.pkg_triple,
-      r.pkg_quad,
+      r.unavailableRooms?.includes("single") ? "Unavailable" : r.pkg_single,
+      r.unavailableRooms?.includes("double") ? "Unavailable" : r.pkg_double,
+      r.unavailableRooms?.includes("triple") ? "Unavailable" : r.pkg_triple,
+      r.unavailableRooms?.includes("quad") ? "Unavailable" : r.pkg_quad,
     ]);
   });
 

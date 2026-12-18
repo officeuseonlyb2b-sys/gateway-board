@@ -76,6 +76,26 @@ export function brochureSeasonLabel(
   return "Unknown / legacy season";
 }
 
+/** Each price is independent. A blank amount is stored as zero in the master. */
+export function brochureFieldAvailable(
+  rate: BrochureHotelRate,
+  field: keyof BrochureHotelRatePricingBasis | "quad",
+): boolean {
+  if (field === "quad") {
+    return brochureFieldAvailable(rate, "triple") && brochureFieldAvailable(rate, "extra_bed");
+  }
+  const unit = rate.pricing_basis?.[field];
+  if (!Number.isFinite(rate[field]) || rate[field] <= 0) return false;
+  if (unit === "per_person") return true;
+  if (field === "child") return unit === "per_child";
+  if (field === "extra_bed") return unit === "per_add_on";
+  return unit === "per_room";
+}
+
+export function hasBrochureRoomRate(rate: BrochureHotelRate) {
+  return (["single", "double", "triple"] as const).some(field => brochureFieldAvailable(rate, field));
+}
+
 export function brochureRatePricingBasisIsVerified(
   basis: BrochureHotelRatePricingBasis | undefined,
 ): basis is BrochureHotelRatePricingBasis {
@@ -216,7 +236,7 @@ export function resolveBrochureHotelRate(
       return { status: "unverified_season", rate: matches[0] };
     if (matches[0].rate_basis !== "per_night")
       return { status: "legacy_basis", rate: matches[0] };
-    if (!brochureRatePricingBasisIsVerified(matches[0].pricing_basis))
+    if (!hasBrochureRoomRate(matches[0]))
       return { status: "unverified_pricing_basis", rate: matches[0] };
     return { status: "covered", rate: matches[0] };
   }

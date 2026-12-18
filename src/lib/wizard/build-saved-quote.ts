@@ -299,7 +299,7 @@ export function buildSavedQuote(
       const selectedPax = draft.query_type === "Brochure"
         ? group.rows
             .filter((row) => {
-              const occupancyPrices = scope.accommodationPart
+              const occupancyPrices = scope.accommodationPart && !row.noHotelCharge
                 ? [row.single, row.double, row.triple, row.quad]
                 : [row.pkg_single, row.pkg_double, row.pkg_triple, row.pkg_quad];
               return occupancyPrices.some((price) => Number.isFinite(price) && price > 0);
